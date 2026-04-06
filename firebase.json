@@ -1,0 +1,57 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "socd-v1",
+          "appId": "1:486466977559:android:6d210c04dfbc610f7a4152",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "socd-v1",
+          "configurations": {
+            "android": "1:486466977559:android:6d210c04dfbc610f7a4152",
+            "ios": "1:486466977559:ios:52097ea233eacb557a4152",
+            "macos": "1:486466977559:ios:52097ea233eacb557a4152",
+            "web": "1:486466977559:web:ef9d8c2547ded0ea7a4152",
+            "windows": "1:486466977559:web:568ae87f801926f27a4152"
+          }
+        }
+      }
+    }
+  },
+  "functions": {
+    "source": "functions"
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "/update/version.json",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

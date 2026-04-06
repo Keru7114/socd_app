@@ -1,0 +1,240 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function requesterRole() {
+      return isSignedIn()
+          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+          : null;
+    }
+
+    function requesterEmail() {
+      return isSignedIn()
+          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
+          : null;
+    }
+
+    function isSupportUser() {
+      return requesterRole() in ['admin', 'main_admin'];
+    }
+
+    function isMainAdmin() {
+      return requesterRole() == 'main_admin';
+    }
+
+    function isOwnSupportChat(chatId) {
+      return isSignedIn() && chatId == 'support_user_' + request.auth.uid;
+    }
+
+    function canSelfCreateUser(uid) {
+      return isOwner(uid) &&
+          request.resource.data.uid == uid &&
+          request.resource.data.role in ['staff', 'passenger', 'driver'] &&
+          (request.resource.data.role != 'staff' ||
+              request.resource.data.approvalStatus == 'pending');
+    }
+
+    function selfManageableUserFields() {
+      return [
+        'uid',
+        'authUid',
+        'email',
+        'role',
+        'firstName',
+        'middleName',
+        'lastName',
+        'gender',
+        'birthdate',
+        'age',
+        'contactNumber',
+        'address',
+        'licenseNumber',
+        'licenseExpiry',
+        'franchiseNumber',
+        'franchiseExpiry',
+        'franchise',
+        'plateNumber',
+        'makeType',
+        'socdIDNumber',
+        'userPhoto',
+        'photoCreatedAt',
+        'photoUpdatedAt',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function canSelfUpdateUser(uid) {
+      let changedKeys = request.resource.data.diff(resource.data)
+          .affectedKeys();
+
+      return isOwner(uid) &&
+          changedKeys.hasOnly(selfManageableUserFields()) &&
+          request.resource.data.uid == uid &&
+          (request.resource.data.authUid == null ||
+              request.resource.data.authUid == uid) &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.role in ['staff', 'passenger', 'driver'];
+    }
+
+    function canSupportManagePassengerOrDriver() {
+      return isSupportUser() &&
+          resource.data.role in ['passenger', 'driver'] &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.approvalStatus ==
+              resource.data.approvalStatus;
+    }
+
+    function isChatParticipant(chatData) {
+      return isSignedIn() &&
+          chatData.participants is list &&
+          request.auth.uid in chatData.participants;
+    }
+
+    function canAccessChat(chatData) {
+      return isSupportUser() || isChatParticipant(chatData);
+    }
+
+    function canAccessChatMessages(chatId) {
+      return isOwnSupportChat(chatId) ||
+          isSupportUser() ||
+          (isSignedIn() &&
+              request.auth.uid in
+                  get(/databases/$(database)/documents/chats/$(chatId))
+                      .data
+                      .participants);
+    }
+
+    function canAccessLegacyChatMessages(chatId) {
+      return isOwnSupportChat(chatId) ||
+          isSupportUser() ||
+          (isSignedIn() &&
+              request.auth.uid in
+                  get(/databases/$(database)/documents/chat/$(chatId))
+                      .data
+                      .participants);
+    }
+
+    function isAnnouncementOwner(announcementData) {
+      return isSignedIn() &&
+          (announcementData.authorId == request.auth.uid ||
+              (requesterEmail() != null &&
+                  (announcementData.authorEmail == requesterEmail() ||
+                      announcementData.email == requesterEmail())));
+    }
+
+    function canCreateAnnouncement() {
+      return isSupportUser() &&
+          request.resource.data.authorId == request.auth.uid;
+    }
+
+    function canManageAnnouncement(announcementData) {
+      return isMainAdmin() ||
+          (requesterRole() == 'admin' &&
+              isAnnouncementOwner(announcementData));
+    }
+
+    match /online_indicator/{uid} {
+      allow read: if isSupportUser() || isOwner(uid);
+      allow create, update: if isOwner(uid);
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) ||
+          isSupportUser() ||
+          (isSignedIn() &&
+              resource.data.role in ['driver', 'admin', 'main_admin']);
+      allow create: if canSelfCreateUser(uid) || isMainAdmin();
+      allow update: if canSelfUpdateUser(uid) ||
+          canSupportManagePassengerOrDriver() ||
+          isMainAdmin();
+      allow delete: if (isSupportUser() &&
+              resource.data.role in ['passenger', 'driver']) ||
+          isMainAdmin();
+
+      match /qr_scan_history/{historyId} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    match /qrcode_saved/{entryId} {
+      allow read, delete: if isSignedIn() &&
+          resource.data.passengerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+          request.resource.data.passengerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+          resource.data.passengerId == request.auth.uid &&
+          request.resource.data.passengerId == request.auth.uid;
+    }
+
+    match /driver_ratings/{ratingId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isSupportUser();
+    }
+
+    match /chats/{chatId} {
+      allow read: if isOwnSupportChat(chatId) || canAccessChat(resource.data);
+      allow create: if isSignedIn() &&
+          (isOwnSupportChat(chatId) ||
+              isSupportUser() ||
+              (request.resource.data.participants is list &&
+                  request.auth.uid in request.resource.data.participants));
+      allow update: if isOwnSupportChat(chatId) || canAccessChat(resource.data);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if canAccessChatMessages(chatId);
+        allow create: if canAccessChatMessages(chatId);
+        allow update: if canAccessChatMessages(chatId);
+        allow delete: if false;
+      }
+    }
+
+    match /chat/{chatId} {
+      allow read: if isOwnSupportChat(chatId) || canAccessChat(resource.data);
+      allow create: if isSignedIn() &&
+          (isOwnSupportChat(chatId) ||
+              isSupportUser() ||
+              (request.resource.data.participants is list &&
+                  request.auth.uid in request.resource.data.participants));
+      allow update: if isOwnSupportChat(chatId) || canAccessChat(resource.data);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if canAccessLegacyChatMessages(chatId);
+        allow create: if canAccessLegacyChatMessages(chatId);
+        allow update: if canAccessLegacyChatMessages(chatId);
+        allow delete: if false;
+      }
+    }
+
+    match /announcement/{announcementId} {
+      allow read: if true;
+      allow create: if canCreateAnnouncement();
+      allow update, delete: if canManageAnnouncement(resource.data);
+    }
+
+    match /comments/{commentId} {
+      allow read, create, update: if isSignedIn();
+      allow delete: if isSupportUser();
+    }
+
+    match /incident_reports/{reportId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSupportUser();
+      allow delete: if isMainAdmin();
+    }
+  }
+}

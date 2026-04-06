@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "486466977559",
+    "project_id": "socd-v1",
+    "storage_bucket": "socd-v1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:486466977559:android:166308b47d5d8d1d7a4152",
+        "android_client_info": {
+          "package_name": "com.example.socd_project_v1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBv7t-6Ly2lGu1xh9Ty_hezKanmMDdcci0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:486466977559:android:6d210c04dfbc610f7a4152",
+        "android_client_info": {
+          "package_name": "com.example.socd_v1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBv7t-6Ly2lGu1xh9Ty_hezKanmMDdcci0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
