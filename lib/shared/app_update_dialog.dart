@@ -11,6 +11,25 @@ Future<void> showAppUpdateDialog(BuildContext context) {
   );
 }
 
+Future<void> showAppUpdateDialogIfAvailable(BuildContext context) async {
+  try {
+    final result = await AppUpdateService.instance.checkForUpdate();
+    if (!context.mounted || !result.isUpdateAvailable) {
+      return;
+    }
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AppUpdateDialog(initialResult: result),
+    );
+  } on AppUpdateException {
+    return;
+  } catch (_) {
+    return;
+  }
+}
+
 enum _AppUpdatePhase {
   checking,
   available,
@@ -22,7 +41,9 @@ enum _AppUpdatePhase {
 }
 
 class _AppUpdateDialog extends StatefulWidget {
-  const _AppUpdateDialog();
+  const _AppUpdateDialog({this.initialResult});
+
+  final AppUpdateCheckResult? initialResult;
 
   @override
   State<_AppUpdateDialog> createState() => _AppUpdateDialogState();
@@ -43,6 +64,17 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    final initialResult = widget.initialResult;
+    if (initialResult != null) {
+      _result = initialResult;
+      _phase =
+          initialResult.isUpdateAvailable
+              ? _AppUpdatePhase.available
+              : _AppUpdatePhase.noUpdate;
+      return;
+    }
+
     _checkForUpdates();
   }
 

@@ -11,9 +11,12 @@ class AppUpdateService {
   AppUpdateService._();
 
   static final AppUpdateService instance = AppUpdateService._();
+  static const String githubRepoOwner = 'Keru7114';
+  static const String githubRepoName = 'socd_app';
 
   static const String versionManifestUrl =
-      'https://socd-v1.firebaseapp.com/update/version.json';
+      'https://raw.githubusercontent.com/'
+      '$githubRepoOwner/$githubRepoName/main/web/update/version.json';
   static const MethodChannel _channel = MethodChannel('socd_v1/app_update');
 
   final http.Client _client = http.Client();
@@ -253,7 +256,7 @@ class AppUpdateService {
     if (response.statusCode != 200) {
       throw AppUpdateException(
         'The update manifest returned ${response.statusCode}. Check that '
-        'https://socd-v1.firebaseapp.com/update/version.json is deployed.',
+        '$versionManifestUrl exists in the GitHub repo.',
       );
     }
 
@@ -265,9 +268,10 @@ class AppUpdateService {
     final lowerBody = body.toLowerCase();
     if (lowerBody.startsWith('<!doctype html') ||
         lowerBody.startsWith('<html')) {
-      throw const AppUpdateException(
-        'version.json is returning HTML instead of JSON. Put the real file in '
-        'web/update/version.json and redeploy Firebase Hosting.',
+      throw AppUpdateException(
+        'The update manifest is returning HTML instead of JSON. Check '
+        '$versionManifestUrl and make sure web/update/version.json is pushed '
+        'to GitHub as a real JSON file.',
       );
     }
 

@@ -12,9 +12,12 @@ import 'package:socd_v1/Passenger/bottom_nav_bar.dart';
 import 'package:socd_v1/Socd_app_page/signin.dart';
 import 'package:socd_v1/Socd_app_page/splash_screen.dart';
 import 'package:socd_v1/firebase_options.dart';
+import 'package:socd_v1/shared/app_update_dialog.dart';
 import 'package:socd_v1/services/app_notification_service.dart';
 import 'package:socd_v1/services/notification_fallback_worker.dart';
 import 'package:socd_v1/theme/app_theme.dart';
+
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -57,6 +60,7 @@ Future<void> main() async {
   }
 
   try {
+    AppNotificationService.instance.attachNavigatorKey(appNavigatorKey);
     await AppNotificationService.instance.initialize();
   } catch (e) {
     if (kDebugMode) {
@@ -77,8 +81,12 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   late final StreamSubscription<User?> _authSub;
+  late final NavigatorObserver _startupUpdateObserver;
   int _presenceUpdateVersion = 0;
   String? _cachedRole;
+  bool _hasScheduledStartupUpdateCheck = false;
+  bool _hasCompletedStartupUpdateCheck = false;
+  bool _isShowingStartupUpdateDialog = false;
 
   static const roleDriver = 'driver';
   static const rolePassenger = 'passenger';
@@ -86,7 +94,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _startupUpdateObserver = _StartupUpdateNavigatorObserver(
+      onRouteReady: _handleStartupRouteReady,
+    );
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppNotificationService.instance.attachNavigatorKey(appNavigatorKey);
+    });
 
     _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user != null) {
@@ -100,6 +114,47 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _cachedRole = null;
       }
     });
+  }
+
+  void _handleStartupRouteReady(Route<dynamic>? route) {
+    if (_hasScheduledStartupUpdateCheck || _hasCompletedStartupUpdateCheck) {
+      return;
+    }
+
+    final routeName = route?.settings.name;
+    if (routeName == null || routeName == '/splash') {
+      return;
+    }
+
+    _hasScheduledStartupUpdateCheck = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showStartupUpdateIfAvailable());
+    });
+  }
+
+  Future<void> _showStartupUpdateIfAvailable() async {
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (!mounted) return;
+
+    final context = appNavigatorKey.currentContext;
+    if (context == null || !context.mounted) {
+      _hasScheduledStartupUpdateCheck = false;
+      return;
+    }
+
+    _hasCompletedStartupUpdateCheck = true;
+    _hasScheduledStartupUpdateCheck = false;
+
+    if (_isShowingStartupUpdateDialog) {
+      return;
+    }
+
+    _isShowingStartupUpdateDialog = true;
+    try {
+      await showAppUpdateDialogIfAvailable(context);
+    } finally {
+      _isShowingStartupUpdateDialog = false;
+    }
   }
 
   @override
@@ -181,6 +236,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      navigatorKey: appNavigatorKey,
+      navigatorObservers: [_startupUpdateObserver],
       theme: AppTheme.lightTheme(context).copyWith(
         textTheme: GoogleFonts.poppinsTextTheme(
           AppTheme.lightTheme(context).textTheme,
@@ -195,5 +252,23 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         '/passengerpage': (context) => const PassengerBottomNavPage(),
       },
     );
+  }
+}
+
+class _StartupUpdateNavigatorObserver extends NavigatorObserver {
+  _StartupUpdateNavigatorObserver({required this.onRouteReady});
+
+  final void Function(Route<dynamic>? route) onRouteReady;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    onRouteReady(route);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+    onRouteReady(newRoute);
   }
 }
