@@ -1,5 +1,5 @@
-This app now reads its update manifest directly from GitHub raw content:
-https://raw.githubusercontent.com/Keru7114/socd_app/main/web/update/version.json
+This app now reads its update manifest from the GitHub repository contents for:
+Keru7114/socd_app
 
 Keep version.json in this folder and push it to the main branch so the updater
 can read it without Firebase Hosting.

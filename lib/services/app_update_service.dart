@@ -13,10 +13,15 @@ class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService._();
   static const String githubRepoOwner = 'Keru7114';
   static const String githubRepoName = 'socd_app';
+  static const String githubRepoBranch = 'main';
 
   static const String versionManifestUrl =
+      'https://api.github.com/repos/'
+      '$githubRepoOwner/$githubRepoName/contents/web/update/version.json'
+      '?ref=$githubRepoBranch';
+  static const String versionManifestBaseUrl =
       'https://raw.githubusercontent.com/'
-      '$githubRepoOwner/$githubRepoName/main/web/update/version.json';
+      '$githubRepoOwner/$githubRepoName/$githubRepoBranch/web/update/version.json';
   static const MethodChannel _channel = MethodChannel('socd_v1/app_update');
 
   final http.Client _client = http.Client();
@@ -232,12 +237,19 @@ class AppUpdateService {
   }
 
   Future<AppUpdateManifest> _fetchRemoteManifest() async {
-    final metadataUri = Uri.parse(versionManifestUrl);
+    final requestUri = Uri.parse(versionManifestUrl);
+    final metadataUri = Uri.parse(versionManifestBaseUrl);
 
     http.Response response;
     try {
       response = await _client
-          .get(metadataUri)
+          .get(
+            requestUri,
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'socd-v1-updater',
+            },
+          )
           .timeout(const Duration(seconds: 20));
     } on TimeoutException {
       throw const AppUpdateException(
@@ -256,7 +268,7 @@ class AppUpdateService {
     if (response.statusCode != 200) {
       throw AppUpdateException(
         'The update manifest returned ${response.statusCode}. Check that '
-        '$versionManifestUrl exists in the GitHub repo.',
+        'web/update/version.json exists in $githubRepoOwner/$githubRepoName.',
       );
     }
 
@@ -276,17 +288,52 @@ class AppUpdateService {
     }
 
     try {
-      final decoded = jsonDecode(body);
-      if (decoded is! Map) {
+      final decoded = _decodeManifestJson(body);
+      if (decoded is! Map<String, dynamic>) {
         throw const AppUpdateException(
           'The update manifest must be a JSON object.',
         );
       }
 
       return AppUpdateManifest.fromJson(
-        Map<String, dynamic>.from(decoded),
+        decoded,
         metadataUri: metadataUri,
       );
+    } on FormatException {
+      throw const AppUpdateException('The update manifest is not valid JSON.');
+    } on AppUpdateException {
+      rethrow;
+    } catch (_) {
+      throw const AppUpdateException('Unable to parse the update manifest.');
+    }
+  }
+
+  Map<String, dynamic> _decodeManifestJson(String body) {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) {
+      throw const AppUpdateException(
+        'The update manifest must be a JSON object.',
+      );
+    }
+
+    final payload = Map<String, dynamic>.from(decoded);
+    final encodedContent = _readString(payload['content']);
+    final encoding = _readString(payload['encoding'])?.toLowerCase();
+
+    if (encodedContent == null || encoding != 'base64') {
+      return payload;
+    }
+
+    try {
+      final normalizedContent = encodedContent.replaceAll('\n', '');
+      final manifestBody = utf8.decode(base64.decode(normalizedContent)).trim();
+      final manifestJson = jsonDecode(manifestBody);
+      if (manifestJson is! Map) {
+        throw const AppUpdateException(
+          'The update manifest must be a JSON object.',
+        );
+      }
+      return Map<String, dynamic>.from(manifestJson);
     } on FormatException {
       throw const AppUpdateException('The update manifest is not valid JSON.');
     } on AppUpdateException {
