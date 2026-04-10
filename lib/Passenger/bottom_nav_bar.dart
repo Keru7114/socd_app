@@ -11,7 +11,12 @@ import 'package:socd_v1/Passenger/qr_code.dart';
 import 'package:socd_v1/theme/app_theme.dart';
 
 class PassengerBottomNavPage extends StatefulWidget {
-  const PassengerBottomNavPage({super.key});
+  const PassengerBottomNavPage({
+    super.key,
+    this.initialIndex = 0,
+  });
+
+  final int initialIndex;
 
   @override
   State<PassengerBottomNavPage> createState() => _PassengerBottomNavPageState();
@@ -47,6 +52,11 @@ class _PassengerBottomNavPageState extends State<PassengerBottomNavPage>
   @override
   void initState() {
     super.initState();
+
+    _currentIndex = widget.initialIndex.clamp(0, 4);
+    if (_currentIndex == 3) {
+      _lastViewedAnnouncementAt = DateTime.now();
+    }
 
     _pages = [
       const PassengerHomeScreen(),

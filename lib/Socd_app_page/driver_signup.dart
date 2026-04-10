@@ -1743,7 +1743,9 @@ class _DriverCreateAccountPageState extends State<DriverCreateAccountPage> {
                                             ? null
                                             : () {
                                                 if (!_formKey.currentState!
-                                                    .validate()) return;
+                                                    .validate()) {
+                                                  return;
+                                                }
                                                 _createAccount();
                                               },
                                         style: ElevatedButton.styleFrom(

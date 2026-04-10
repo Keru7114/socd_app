@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,6 +23,7 @@ class QrScannerRatingPage extends StatefulWidget {
 class _QrScannerRatingPageState extends State<QrScannerRatingPage> {
   final MobileScannerController _scannerController = MobileScannerController(
     facing: CameraFacing.back,
+    formats: const [BarcodeFormat.qrCode],
   );
 
   String? scannedCode;
@@ -549,9 +551,12 @@ class _QrScannerRatingPageState extends State<QrScannerRatingPage> {
       _activeHistoryEntryId = historyId;
     });
 
-    Fluttertoast.showToast(
-      msg: 'QR saved. You can rate it later from Saved for Later.',
+    await _showSavedForLaterDialog(
+      franchiseNumber: franchiseNumber,
+      openSavedSheet: openSavedSheet,
     );
+    if (!mounted) return true;
+
     _resetScanner();
 
     if (openSavedSheet) {
@@ -580,6 +585,21 @@ class _QrScannerRatingPageState extends State<QrScannerRatingPage> {
       _activeHistoryEntryId = historyId;
     });
     return historyId;
+  }
+
+  Future<void> _prepareActiveHistoryEntry(String franchiseNumber) async {
+    if (_activeHistoryEntryId != null) {
+      return;
+    }
+
+    final historyId = await _createScanHistoryEntry(franchiseNumber);
+    if (!mounted || scannedCode != franchiseNumber || historyId == null) {
+      return;
+    }
+
+    setState(() {
+      _activeHistoryEntryId = historyId;
+    });
   }
 
   Future<void> _startScannerSafely() async {
@@ -653,12 +673,7 @@ class _QrScannerRatingPageState extends State<QrScannerRatingPage> {
     });
 
     await _stopScannerSafely();
-    final historyId = await _createScanHistoryEntry(code);
-
-    if (!mounted) return;
-    setState(() {
-      _activeHistoryEntryId = historyId;
-    });
+    unawaited(_prepareActiveHistoryEntry(code));
     await _showScanChoiceDialog();
   }
 
@@ -807,6 +822,72 @@ class _QrScannerRatingPageState extends State<QrScannerRatingPage> {
                 minimumSize: const Size(90, 44),
               ),
               child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showSavedForLaterDialog({
+    required String franchiseNumber,
+    bool openSavedSheet = false,
+  }) {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE7F0FF),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(
+                  Icons.bookmark_added_rounded,
+                  color: AppTheme.blue,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Saved for Later',
+                  style: GoogleFonts.dmSans(
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            'QR code $franchiseNumber was saved successfully. You can rate it later from Saved for Later.',
+            style: GoogleFonts.dmSans(
+              fontSize: 14,
+              height: 1.5,
+              color: AppTheme.muted,
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.blue,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: Text(
+                openSavedSheet ? 'Open Saved' : 'OK',
+                style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+              ),
             ),
           ],
         );
@@ -2764,7 +2845,7 @@ class _QrScannerRatingPageState extends State<QrScannerRatingPage> {
                                 children: [
                                   MobileScanner(
                                     controller: _scannerController,
-                                    allowDuplicates: true,
+                                    fit: BoxFit.contain,
                                     onDetect: (barcode, args) {
                                       if (barcode.rawValue != null) {
                                         _handleDetection(barcode, args);

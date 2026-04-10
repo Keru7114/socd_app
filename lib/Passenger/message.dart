@@ -34,6 +34,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
 
   String? adminUid;
   List<String> _adminUids = const [];
+  Map<String, dynamic> _currentUserProfileData = const {};
   Map<String, dynamic> _adminProfileData = const {};
   Map<String, Map<String, dynamic>> _adminProfilesById = const {};
   String adminAvatarUrl = '';
@@ -77,6 +78,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
         setState(() {
           adminUid = null;
           _adminUids = const [];
+          _currentUserProfileData = const {};
           _adminProfileData = const {};
           _adminProfilesById = const {};
           adminAvatarUrl = '';
@@ -121,6 +123,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
       if (!mounted || data == null) return;
 
       setState(() {
+        _currentUserProfileData = data;
         userAvatarUrl = _readString(data, [
           'userPhoto',
           'profile_picture',
@@ -133,10 +136,11 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
 
   Future<void> _initAdmin() async {
     try {
-      final snapshot = await _firestore
-          .collection('users')
-          .where('role', whereIn: kSupportAdminRoles)
-          .get();
+      final snapshot =
+          await _firestore
+              .collection('users')
+              .where('role', whereIn: kSupportAdminRoles)
+              .get();
 
       if (!mounted) return;
       if (snapshot.docs.isEmpty) {
@@ -146,14 +150,14 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
         return;
       }
 
-      final adminDocs = snapshot.docs.toList()
-        ..sort((first, second) {
-          final firstRole = (first.data()['role'] ?? '').toString();
-          final secondRole = (second.data()['role'] ?? '').toString();
-          return _supportRolePriority(
-            firstRole,
-          ).compareTo(_supportRolePriority(secondRole));
-        });
+      final adminDocs =
+          snapshot.docs.toList()..sort((first, second) {
+            final firstRole = (first.data()['role'] ?? '').toString();
+            final secondRole = (second.data()['role'] ?? '').toString();
+            return _supportRolePriority(
+              firstRole,
+            ).compareTo(_supportRolePriority(secondRole));
+          });
 
       final adminData = adminDocs.first.data();
       final adminId = adminDocs.first.id;
@@ -172,9 +176,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
             .where((id) => id.isNotEmpty)
             .toList(growable: false);
         _adminProfileData = adminData;
-        _adminProfilesById = {
-          for (final doc in adminDocs) doc.id: doc.data(),
-        };
+        _adminProfilesById = _buildAdminProfileLookup(adminDocs);
         adminAvatarUrl = avatarUrl;
       });
 
@@ -202,6 +204,234 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
       }
     }
     return '';
+  }
+
+  Map<String, Map<String, dynamic>> _buildAdminProfileLookup(
+    Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final lookup = <String, Map<String, dynamic>>{};
+
+    for (final doc in docs) {
+      final data = doc.data();
+      final keys = <String>{
+        doc.id.trim(),
+        (data['uid'] ?? '').toString().trim(),
+        (data['authUid'] ?? '').toString().trim(),
+        (data['userId'] ?? '').toString().trim(),
+        (data['adminId'] ?? '').toString().trim(),
+        _readString(data, ['email', 'userEmail']).toLowerCase(),
+      }.where((value) => value.isNotEmpty);
+
+      for (final key in keys) {
+        lookup[key] = data;
+      }
+    }
+
+    return lookup;
+  }
+
+  Map<String, dynamic>? _adminProfileForSender(String senderId) {
+    final normalizedSenderId = senderId.trim();
+    final lookupKeys = <String>{
+      normalizedSenderId,
+      normalizedSenderId.toLowerCase(),
+    }.where((value) => value.isNotEmpty);
+
+    for (final key in lookupKeys) {
+      final adminData = _adminProfilesById[key];
+      if (adminData != null) {
+        return adminData;
+      }
+    }
+
+    return _adminProfileData.isEmpty ? null : _adminProfileData;
+  }
+
+  String _initialsFromText(String value) {
+    final tokens = value
+        .trim()
+        .split(RegExp(r'[^A-Za-z0-9]+'))
+        .where((token) => token.isNotEmpty)
+        .toList(growable: false);
+
+    if (tokens.isEmpty) {
+      return '';
+    }
+
+    if (tokens.length >= 2) {
+      return '${tokens[0][0]}${tokens[1][0]}'.toUpperCase();
+    }
+
+    final token = tokens.first;
+    return (token.length >= 2 ? token.substring(0, 2) : token).toUpperCase();
+  }
+
+  String _monogramFromLeadingText(String value) {
+    final tokens = value
+        .trim()
+        .split(RegExp(r'[^A-Za-z0-9]+'))
+        .where((token) => token.isNotEmpty)
+        .toList(growable: false);
+
+    if (tokens.isEmpty) {
+      return '';
+    }
+
+    final token = tokens.first;
+    return (token.length >= 2 ? token.substring(0, 2) : token).toUpperCase();
+  }
+
+  String _initialsFromNames({
+    required String firstName,
+    required String lastName,
+    String displayName = '',
+  }) {
+    final normalizedFirst = firstName.trim();
+    final normalizedLast = lastName.trim();
+
+    if (normalizedFirst.isNotEmpty && normalizedLast.isNotEmpty) {
+      return '${normalizedFirst[0]}${normalizedLast[0]}'.toUpperCase();
+    }
+
+    final combinedName = [
+      normalizedFirst,
+      normalizedLast,
+      displayName.trim(),
+    ].where((part) => part.isNotEmpty).join(' ');
+
+    return _initialsFromText(combinedName);
+  }
+
+  String _initialsFromEmail(String email) {
+    final localPart = email.trim().split('@').first;
+    return _initialsFromText(localPart);
+  }
+
+  String _resolveAvatarInitials({
+    required Map<String, dynamic> data,
+    required String fallback,
+    bool preferEmail = false,
+    bool preferFirstName = false,
+  }) {
+    final email = _readString(data, ['email', 'userEmail']);
+    final displayName = _readString(data, ['displayName', 'name', 'userName']);
+    final firstNameInitials = _monogramFromLeadingText(
+      _readString(data, ['firstName']),
+    );
+    final displayNameInitials = _monogramFromLeadingText(displayName);
+    final lastNameInitials = _monogramFromLeadingText(
+      _readString(data, ['lastName']),
+    );
+    final nameInitials = _initialsFromNames(
+      firstName: _readString(data, ['firstName']),
+      lastName: _readString(data, ['lastName']),
+      displayName: displayName,
+    );
+    final emailInitials = _initialsFromEmail(email);
+
+    final orderedCandidates =
+        preferEmail
+            ? [
+              emailInitials,
+              firstNameInitials,
+              displayNameInitials,
+              nameInitials,
+              lastNameInitials,
+            ]
+            : preferFirstName
+            ? [
+              firstNameInitials,
+              displayNameInitials,
+              nameInitials,
+              emailInitials,
+              lastNameInitials,
+            ]
+            : [
+              nameInitials,
+              firstNameInitials,
+              displayNameInitials,
+              emailInitials,
+              lastNameInitials,
+            ];
+
+    for (final candidate in orderedCandidates) {
+      if (candidate.isNotEmpty) {
+        return candidate;
+      }
+    }
+
+    return fallback;
+  }
+
+  String _userAvatarInitials() {
+    return _resolveAvatarInitials(
+      data: _currentUserProfileData,
+      fallback: 'ME',
+      preferFirstName: true,
+    );
+  }
+
+  String _adminAvatarInitialsForSender(String senderId) {
+    final adminData = _adminProfileForSender(senderId);
+    if (adminData == null) {
+      return _resolveAvatarInitials(
+        data: _adminProfileData,
+        fallback: 'AD',
+        preferEmail: true,
+      );
+    }
+
+    return _resolveAvatarInitials(
+      data: adminData,
+      fallback: 'AD',
+      preferEmail: true,
+    );
+  }
+
+  Widget _buildMessageAvatar({
+    required double radius,
+    required String avatarUrl,
+    required String initials,
+  }) {
+    final diameter = radius * 2;
+    final hasAvatar = avatarUrl.trim().isNotEmpty;
+
+    return Container(
+      width: diameter,
+      height: diameter,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: hasAvatar ? const Color(0xFFE7F0FF) : null,
+        gradient:
+            hasAvatar
+                ? null
+                : const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF8B5CF6), Color(0xFF3B82F6)],
+                ),
+        image:
+            hasAvatar
+                ? DecorationImage(
+                  image: NetworkImage(avatarUrl),
+                  fit: BoxFit.cover,
+                )
+                : null,
+      ),
+      alignment: Alignment.center,
+      child:
+          hasAvatar
+              ? null
+              : Text(
+                initials,
+                style: GoogleFonts.dmSans(
+                  color: Colors.white,
+                  fontSize: radius * 0.8,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.3,
+                ),
+              ),
+    );
   }
 
   int _supportRolePriority(String role) {
@@ -565,6 +795,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
     required String text,
     required bool isMe,
     String? avatarUrl,
+    String? avatarInitials,
     String? metaText,
     String? senderLabel,
   }) {
@@ -611,13 +842,10 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white.withOpacity(0.8)),
                     ),
-                    child: CircleAvatar(
+                    child: _buildMessageAvatar(
                       radius: 16,
-                      backgroundImage:
-                          avatarUrl != null && avatarUrl.isNotEmpty
-                              ? NetworkImage(avatarUrl)
-                              : const AssetImage("assets/socdLogo.png")
-                                  as ImageProvider,
+                      avatarUrl: avatarUrl ?? '',
+                      initials: avatarInitials ?? 'AD',
                     ),
                   ),
                 const SizedBox(width: 6),
@@ -668,13 +896,10 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white.withOpacity(0.8)),
                     ),
-                    child: CircleAvatar(
+                    child: _buildMessageAvatar(
                       radius: 16,
-                      backgroundImage:
-                          avatarUrl != null && avatarUrl.isNotEmpty
-                              ? NetworkImage(avatarUrl)
-                              : const AssetImage("assets/socdLogo.png")
-                                  as ImageProvider,
+                      avatarUrl: avatarUrl ?? '',
+                      initials: avatarInitials ?? 'ME',
                     ),
                   ),
               ],
@@ -702,7 +927,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
   }
 
   String _incomingSenderLabel(String senderId) {
-    final adminData = _adminProfilesById[senderId];
+    final adminData = _adminProfileForSender(senderId);
     if (adminData == null) return 'Admin';
 
     final role = (adminData['role'] ?? '').toString().trim().toLowerCase();
@@ -720,7 +945,7 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
   }
 
   String _adminAvatarForSender(String senderId) {
-    final adminData = _adminProfilesById[senderId];
+    final adminData = _adminProfileForSender(senderId);
     if (adminData == null) return adminAvatarUrl;
 
     return _readString(adminData, [
@@ -740,6 +965,11 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
       'userphoto',
       'photoUrl',
     ]);
+    final initials = _resolveAvatarInitials(
+      data: data,
+      fallback: 'AD',
+      preferEmail: true,
+    );
 
     return Container(
       key: const ValueKey("content"),
@@ -763,14 +993,10 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
           Stack(
             clipBehavior: Clip.none,
             children: [
-              CircleAvatar(
+              _buildMessageAvatar(
                 radius: 23,
-                backgroundColor: const Color(0xFFE7F0FF),
-                backgroundImage:
-                    avatarUrl.isNotEmpty
-                        ? NetworkImage(avatarUrl)
-                        : const AssetImage("assets/socdLogo.png")
-                            as ImageProvider,
+                avatarUrl: avatarUrl,
+                initials: initials,
               ),
               Positioned(
                 bottom: 2,
@@ -999,6 +1225,12 @@ class _ChatAdminScreenState extends State<ChatAdminScreen> {
                                               isMe
                                                   ? userAvatarUrl
                                                   : _adminAvatarForSender(
+                                                    senderId,
+                                                  ),
+                                          avatarInitials:
+                                              isMe
+                                                  ? _userAvatarInitials()
+                                                  : _adminAvatarInitialsForSender(
                                                     senderId,
                                                   ),
                                           metaText: metaParts.join(' - '),

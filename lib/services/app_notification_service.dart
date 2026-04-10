@@ -4,8 +4,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socd_v1/Driver/bottom_nav_bar.dart';
+import 'package:socd_v1/Driver/notification.dart';
+import 'package:socd_v1/Passenger/bottom_nav_bar.dart';
+import 'package:socd_v1/Passenger/message.dart';
 import 'package:socd_v1/shared/franchise_fields.dart';
 
 class AppNotificationService {
@@ -17,6 +22,11 @@ class AppNotificationService {
   static const String announcementChannelId = 'app_announcements';
   static const String messageChannelId = 'passenger_messages';
   static const String driverAlertChannelId = 'driver_alerts';
+  static const String rolePassenger = 'passenger';
+  static const String roleDriver = 'driver';
+  static const String notificationTypeAnnouncement = 'announcement';
+  static const String notificationTypeSupportMessage = 'support_message';
+  static const String notificationTypeDriverRating = 'driver_rating';
 
   // Disable this once real backend FCM is deployed to avoid duplicate alerts.
   static const bool enableFirestoreFallbackNotifications = true;
@@ -43,16 +53,28 @@ class AppNotificationService {
   bool _localNotificationsInitialized = false;
   bool _notificationPermissionRequested = false;
   bool _firebaseMessagingInitialized = false;
+  bool _notificationOpenHandlersInitialized = false;
+  bool _notificationLaunchSourcesChecked = false;
+  bool _isHandlingNotificationNavigation = false;
   String? _fallbackListenerKey;
+  String? _pendingNotificationType;
+  GlobalKey<NavigatorState>? _navigatorKey;
+
+  void attachNavigatorKey(GlobalKey<NavigatorState> navigatorKey) {
+    _navigatorKey = navigatorKey;
+    unawaited(_handlePendingNotificationNavigation());
+  }
 
   Future<void> initialize() async {
     if (_isInitialized) return;
 
     await _initializeLocalNotifications(requestPermissions: true);
     await _initializeFirebaseMessaging();
+    await _initializeNotificationOpenHandlers();
 
     _auth.authStateChanges().listen((user) {
       unawaited(_bindTopicsForUser(user));
+      unawaited(_handlePendingNotificationNavigation());
     });
     _messaging.onTokenRefresh.listen((_) {
       unawaited(_bindTopicsForUser(_auth.currentUser));
@@ -188,7 +210,10 @@ class AppNotificationService {
         ),
       );
 
-      await _localNotifications.initialize(settings);
+      await _localNotifications.initialize(
+        settings,
+        onDidReceiveNotificationResponse: _onDidReceiveNotificationResponse,
+      );
 
       final androidPlugin =
           _localNotifications
@@ -275,6 +300,50 @@ class AppNotificationService {
     });
 
     _firebaseMessagingInitialized = true;
+  }
+
+  Future<void> _initializeNotificationOpenHandlers() async {
+    if (_notificationOpenHandlersInitialized) return;
+
+    FirebaseMessaging.onMessageOpenedApp.listen((message) {
+      unawaited(_queueNotificationNavigation(_payloadFromMessage(message)));
+    });
+
+    _notificationOpenHandlersInitialized = true;
+    await _checkInitialNotificationLaunchSources();
+  }
+
+  Future<void> _checkInitialNotificationLaunchSources() async {
+    if (_notificationLaunchSourcesChecked) return;
+    _notificationLaunchSourcesChecked = true;
+
+    try {
+      final initialMessage = await _messaging.getInitialMessage();
+      if (initialMessage != null) {
+        await _queueNotificationNavigation(_payloadFromMessage(initialMessage));
+        return;
+      }
+    } catch (e) {
+      _logDebug('Unable to read initial FCM launch details: $e');
+    }
+
+    try {
+      final launchDetails =
+          await _localNotifications.getNotificationAppLaunchDetails();
+      final didLaunchFromNotification =
+          launchDetails?.didNotificationLaunchApp ?? false;
+      if (!didLaunchFromNotification) return;
+
+      await _queueNotificationNavigation(
+        launchDetails?.notificationResponse?.payload,
+      );
+    } catch (e) {
+      _logDebug('Unable to read local notification launch details: $e');
+    }
+  }
+
+  void _onDidReceiveNotificationResponse(NotificationResponse response) {
+    unawaited(_queueNotificationNavigation(response.payload));
   }
 
   Future<void> _bindTopicsForUser(User? user) async {
@@ -434,6 +503,7 @@ class AppNotificationService {
     String? payload,
   }) async {
     await _initializeLocalNotifications(requestPermissions: false);
+    final badgeCount = await _projectedBadgeCountAfterShow(id);
 
     await _localNotifications.show(
       id,
@@ -449,16 +519,172 @@ class AppNotificationService {
           playSound: true,
           enableVibration: true,
           ticker: title,
+          number: badgeCount,
           styleInformation: BigTextStyleInformation(body),
         ),
-        iOS: const DarwinNotificationDetails(
+        iOS: DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: true,
+          badgeNumber: badgeCount,
         ),
       ),
       payload: payload,
     );
+  }
+
+  String? _payloadFromMessage(RemoteMessage message) {
+    final data = message.data;
+    final directType = _normalizedLowerText(data['type']);
+    if (directType.isNotEmpty) return directType;
+
+    final channelId = _normalizedLowerText(_readDataValue(data, ['channelId']));
+    switch (channelId) {
+      case messageChannelId:
+        return notificationTypeSupportMessage;
+      case driverAlertChannelId:
+        return notificationTypeDriverRating;
+      case announcementChannelId:
+        return notificationTypeAnnouncement;
+      default:
+        return null;
+    }
+  }
+
+  Future<void> _queueNotificationNavigation(String? payload) async {
+    final normalizedPayload = _normalizedLowerText(payload);
+    if (normalizedPayload.isEmpty) return;
+
+    _pendingNotificationType = normalizedPayload;
+    _logDebug('Queued notification navigation: $normalizedPayload');
+    await _handlePendingNotificationNavigation();
+  }
+
+  Future<void> _handlePendingNotificationNavigation() async {
+    if (_isHandlingNotificationNavigation) return;
+
+    final type = _pendingNotificationType;
+    final navigator = _navigatorKey?.currentState;
+    if (type == null || type.isEmpty || navigator == null) {
+      return;
+    }
+
+    final currentUser = await _resolveCurrentUser();
+    if (currentUser == null) {
+      _logDebug('Notification navigation is waiting for a signed-in user.');
+      return;
+    }
+
+    _isHandlingNotificationNavigation = true;
+    try {
+      final role = await _resolveCurrentUserRole(currentUser);
+      final handled = await _navigateToNotificationTarget(
+        navigator: navigator,
+        type: type,
+        role: role,
+      );
+
+      _pendingNotificationType = null;
+      if (!handled) {
+        _logDebug(
+          'Dropped pending notification navigation because it was not valid for the current user.',
+        );
+      }
+    } catch (e) {
+      _logDebug('Notification navigation failed: $e');
+    } finally {
+      _isHandlingNotificationNavigation = false;
+    }
+  }
+
+  Future<String> _resolveCurrentUserRole(User user) async {
+    try {
+      final userDoc = await _firestore.collection('users').doc(user.uid).get();
+      final role = _normalizedLowerText(userDoc.data()?['role']);
+      if (role == roleDriver || role == rolePassenger) {
+        return role;
+      }
+    } catch (e) {
+      _logDebug('Unable to resolve role for notification navigation: $e');
+    }
+
+    return rolePassenger;
+  }
+
+  Future<bool> _navigateToNotificationTarget({
+    required NavigatorState navigator,
+    required String type,
+    required String role,
+  }) async {
+    switch (type) {
+      case notificationTypeSupportMessage:
+        if (role != rolePassenger) return false;
+        navigator.pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => const PassengerBottomNavPage(),
+          ),
+          (route) => false,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        navigator.push(
+          MaterialPageRoute(builder: (_) => const ChatAdminScreen()),
+        );
+        return true;
+      case notificationTypeAnnouncement:
+        if (role == roleDriver) {
+          navigator.pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (_) => const DriverBottomNavPage(initialIndex: 1),
+            ),
+            (route) => false,
+          );
+          return true;
+        }
+
+        navigator.pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => const PassengerBottomNavPage(initialIndex: 3),
+          ),
+          (route) => false,
+        );
+        return true;
+      case notificationTypeDriverRating:
+        if (role != roleDriver) return false;
+        navigator.pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => const DriverBottomNavPage(),
+          ),
+          (route) => false,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        navigator.push(
+          MaterialPageRoute(builder: (_) => const RatingsNotificationPage()),
+        );
+        return true;
+      default:
+        _logDebug('Unsupported notification payload received: $type');
+        return false;
+    }
+  }
+
+  Future<int> _projectedBadgeCountAfterShow(int notificationId) async {
+    final activeNotifications = await _activeNotifications();
+    final alreadyActive = activeNotifications.any(
+      (notification) => notification.id == notificationId,
+    );
+    return alreadyActive
+        ? activeNotifications.length
+        : activeNotifications.length + 1;
+  }
+
+  Future<List<ActiveNotification>> _activeNotifications() async {
+    try {
+      await _initializeLocalNotifications(requestPermissions: false);
+      return await _localNotifications.getActiveNotifications();
+    } catch (e) {
+      _logDebug('Unable to read active notifications for badge sync: $e');
+      return const <ActiveNotification>[];
+    }
   }
 
   Future<void> _configureFallbackListeners({

@@ -121,8 +121,11 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
             .snapshots();
   }
 
-  bool _hasFranchiseNumber(Map<String, dynamic> data) {
-    return readFranchiseNumber(data).isNotEmpty;
+  List<String> _buildFranchiseNumbers() {
+    return List<String>.generate(
+      2500,
+      (index) => 'O-${(index + 1).toString().padLeft(4, '0')}',
+    );
   }
 
   String _buildFullName(Map<String, dynamic>? data) {
@@ -162,8 +165,8 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
         .toList();
   }
 
-  Future<void> loadFranchises() async {
-    if (_isLoadingFranchises) return;
+  Future<void> loadFranchises() {
+    if (_isLoadingFranchises) return Future<void>.value();
 
     if (mounted) {
       setState(() {
@@ -171,51 +174,20 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
       });
     }
 
-    try {
-      final snapshot =
-          await FirebaseFirestore.instance
-              .collection('users')
-              .where('role', isEqualTo: 'driver')
-              .get();
-      final driverDocs = snapshot.docs.toList();
-      final sourceDocs =
-          driverDocs.where((doc) => _hasFranchiseNumber(doc.data())).toList();
+    final items = _buildFranchiseNumbers();
 
-      final items =
-          sourceDocs
-              .map((doc) => readFranchiseNumber(doc.data()))
-              .where((item) => item.isNotEmpty)
-              .toSet()
-              .toList()
-            ..sort();
+    if (!mounted) return Future<void>.value();
+    setState(() {
+      franchiseList = items;
+      filteredFranchises = _filterFranchises(searchController.text);
+      _isLoadingFranchises = false;
+      _franchiseLoadMessage = null;
+      if (franchiseFocus.hasFocus) {
+        showDropdown = true;
+      }
+    });
 
-      debugPrint(
-        'IncidentReportForm.loadFranchises -> driverDocs: ${sourceDocs.length}, franchises: ${items.length}',
-      );
-
-      if (!mounted) return;
-      setState(() {
-        franchiseList = items;
-        filteredFranchises = _filterFranchises(searchController.text);
-        _isLoadingFranchises = false;
-        _franchiseLoadMessage =
-            items.isNotEmpty
-                ? null
-                : driverDocs.isEmpty
-                ? 'Found 0 driver documents in users.'
-                : 'Found ${driverDocs.length} driver document(s), but none has a franchiseNumber.';
-        if (franchiseFocus.hasFocus) {
-          showDropdown = true;
-        }
-      });
-    } catch (e) {
-      debugPrint('Error loading franchises: $e');
-      if (!mounted) return;
-      setState(() {
-        _isLoadingFranchises = false;
-        _franchiseLoadMessage = 'Unable to load franchises: $e';
-      });
-    }
+    return Future<void>.value();
   }
 
   Future<void> loadUserDetails() async {
@@ -339,6 +311,7 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
 
     if (isSubmitting) return;
     setState(() => isSubmitting = true);
+    var submittedSuccessfully = false;
 
     try {
       if (!await isConnected()) {
@@ -380,12 +353,16 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
       });
 
       clearForm();
-      _showToast('Submitted successfully!');
+      submittedSuccessfully = true;
     } catch (e) {
       debugPrint('Submit error: $e');
       _showToast('Failed to submit report.', isError: true);
     } finally {
       if (mounted) setState(() => isSubmitting = false);
+    }
+
+    if (submittedSuccessfully && mounted) {
+      await _showSubmissionSuccessDialog();
     }
   }
 
@@ -414,6 +391,79 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
           isError ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
       textColor: Colors.white,
       fontSize: 13,
+    );
+  }
+
+  Future<void> _showSubmissionSuccessDialog() {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder:
+          (dialogContext) => Dialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 26, 24, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: const Icon(
+                      Icons.check_circle_rounded,
+                      color: Color(0xFF16A34A),
+                      size: 34,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'Submitted Successfully',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.dmSans(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Your complaint or incident report was submitted successfully.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.dmSans(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: AppTheme.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.blue,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: Text(
+                        'OK',
+                        style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
     );
   }
 
@@ -748,53 +798,78 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
     );
   }
 
-  Widget _historyButton() {
+  Widget _historyButton({bool compact = false}) {
     return TextButton.icon(
       style: TextButton.styleFrom(
         foregroundColor: Colors.white,
         backgroundColor: Colors.white.withOpacity(0.12),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 12 : 14,
+          vertical: compact ? 10 : 12,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
       onPressed: _showHistoryDialog,
       icon: const Icon(Icons.history_rounded),
-      label: const Text('History'),
+      label: Text(
+        'History',
+        style: GoogleFonts.dmSans(
+          color: Colors.white,
+          fontSize: compact ? 13 : 14,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 
-  Widget _heroChip(IconData icon, String label, String value) {
+  Widget _heroChip({
+    required IconData icon,
+    required String label,
+    required String value,
+    required EdgeInsetsGeometry padding,
+    required double iconSize,
+    required double labelFontSize,
+    required double valueFontSize,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: padding,
       decoration: BoxDecoration(
         color: Colors.white.withOpacity(0.11),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: Colors.white.withOpacity(0.12)),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: Colors.white, size: 13),
-          const SizedBox(width: 3),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: GoogleFonts.dmSans(
-                  color: Colors.white.withOpacity(0.72),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
+          Icon(icon, color: Colors.white, size: iconSize),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.dmSans(
+                    color: Colors.white.withOpacity(0.72),
+                    fontSize: labelFontSize,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              Text(
-                value,
-                style: GoogleFonts.dmSans(
-                  color: Colors.white,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.dmSans(
+                    color: Colors.white,
+                    fontSize: valueFontSize,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -1698,7 +1773,7 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Available Franchises',
+                                      'Franchises',
                                       style: GoogleFonts.dmSans(
                                         color: AppTheme.ink,
                                         fontWeight: FontWeight.w800,
@@ -2052,64 +2127,132 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
   }
 
   Widget _buildHeroSection(DateTime now) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
-      decoration: AppTheme.glassPanel(radius: 30),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        final isCompact = maxWidth < 360;
+        final isLargePhone = maxWidth >= 430;
+        final chipSpacing = isCompact ? 6.0 : 10.0;
+        final chipPadding = EdgeInsets.symmetric(
+          horizontal: isCompact ? 8 : 12,
+          vertical: isCompact ? 9 : 12,
+        );
+
+        Widget heroIntro() {
+          return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Complaints or\nIncident Report',
-                      style: GoogleFonts.dmSans(
-                        color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Ang pag-report kinahanglan tinuod ug gikan sa imong kasinatian isip pasahero. Kung dili tinuod ang report, posible nga adunay tulubagon.',
-                      style: GoogleFonts.dmSans(
-                        fontSize: 13,
-                        height: 1.5,
-                        color: Colors.white.withOpacity(0.88),
-                      ),
-                    ),
-                  ],
+              Text(
+                'Complaints or\nIncident Report',
+                style: GoogleFonts.dmSans(
+                  color: Colors.white,
+                  fontSize:
+                      isCompact
+                          ? 24
+                          : isLargePhone
+                          ? 30
+                          : 28,
+                  fontWeight: FontWeight.w800,
+                  height: 1.15,
                 ),
               ),
-              const SizedBox(width: 12),
-              _historyButton(),
+              const SizedBox(height: 10),
+              Text(
+                'Ang pag-report kinahanglan tinuod ug gikan sa imong kasinatian isip pasahero. Kung dili tinuod ang report, posible nga adunay tulubagon.',
+                style: GoogleFonts.dmSans(
+                  fontSize: isCompact ? 12.3 : 13,
+                  height: 1.5,
+                  color: Colors.white.withOpacity(0.88),
+                ),
+              ),
             ],
+          );
+        }
+
+        final chips = [
+          _heroChip(
+            icon: Icons.location_on_outlined,
+            label: 'Area',
+            value: 'Oroquieta City',
+            padding: chipPadding,
+            iconSize: isCompact ? 15 : 16,
+            labelFontSize: isCompact ? 9.5 : 10,
+            valueFontSize: isCompact ? 11 : 11.6,
           ),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
+          _heroChip(
+            icon: Icons.calendar_today_outlined,
+            label: 'Date',
+            value: DateFormat('MMM d, y').format(now),
+            padding: chipPadding,
+            iconSize: isCompact ? 15 : 16,
+            labelFontSize: isCompact ? 9.5 : 10,
+            valueFontSize: isCompact ? 11 : 11.6,
+          ),
+          _heroChip(
+            icon: Icons.access_time_rounded,
+            label: 'Time',
+            value: DateFormat('h:mm:ss a').format(now),
+            padding: chipPadding,
+            iconSize: isCompact ? 15 : 16,
+            labelFontSize: isCompact ? 9.5 : 10,
+            valueFontSize: isCompact ? 11 : 11.6,
+          ),
+        ];
+
+        return Container(
+          width: double.infinity,
+          padding: EdgeInsets.fromLTRB(
+            isCompact ? 18 : 22,
+            isCompact ? 18 : 22,
+            isCompact ? 18 : 22,
+            isCompact ? 20 : 24,
+          ),
+          decoration: AppTheme.glassPanel(radius: 30),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _heroChip(Icons.location_on_outlined, 'Area', 'Oroquieta City'),
-              _heroChip(
-                Icons.calendar_today_outlined,
-                'Date',
-                DateFormat('MMM d, y').format(now),
-              ),
-              _heroChip(
-                Icons.access_time_rounded,
-                'Time',
-                DateFormat('h:mm:ss a').format(now),
+              if (isCompact) ...[
+                heroIntro(),
+                const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: _historyButton(compact: true),
+                ),
+              ] else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: heroIntro()),
+                    const SizedBox(width: 12),
+                    _historyButton(),
+                  ],
+                ),
+              SizedBox(height: isCompact ? 16 : 18),
+              Row(
+                children:
+                    chips
+                        .asMap()
+                        .entries
+                        .map(
+                          (entry) => Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                left: entry.key == 0 ? 0 : chipSpacing / 2,
+                                right:
+                                    entry.key == chips.length - 1
+                                        ? 0
+                                        : chipSpacing / 2,
+                              ),
+                              child: entry.value,
+                            ),
+                          ),
+                        )
+                        .toList(),
               ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 

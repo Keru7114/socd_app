@@ -8,7 +8,12 @@ import 'package:socd_v1/Driver/profile_screen.dart';
 import 'package:socd_v1/theme/app_theme.dart';
 
 class DriverBottomNavPage extends StatefulWidget {
-  const DriverBottomNavPage({super.key});
+  const DriverBottomNavPage({
+    super.key,
+    this.initialIndex = 0,
+  });
+
+  final int initialIndex;
 
   @override
   State<DriverBottomNavPage> createState() => _DriverBottomNavPageState();
@@ -35,6 +40,8 @@ class _DriverBottomNavPageState extends State<DriverBottomNavPage>
   @override
   void initState() {
     super.initState();
+
+    _currentIndex = widget.initialIndex.clamp(0, 2);
 
     _pages = [
       const DriverHomePage(),

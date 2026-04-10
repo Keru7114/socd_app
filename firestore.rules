@@ -141,6 +141,34 @@ service cloud.firestore {
               isAnnouncementOwner(announcementData));
     }
 
+    function canToggleAnnouncementLike() {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      let previousLikes = resource.data.likes is int ? resource.data.likes : 0;
+      let nextLikes =
+          request.resource.data.likes is int ? request.resource.data.likes : -1;
+      let previousLikedBy =
+          resource.data.likedBy is list ? resource.data.likedBy : [];
+      let nextLikedBy =
+          request.resource.data.likedBy is list
+              ? request.resource.data.likedBy
+              : [];
+
+      return isSignedIn() &&
+          changedKeys.hasOnly(['likes', 'likedBy']) &&
+          nextLikes >= 0 &&
+          (
+              (!(request.auth.uid in previousLikedBy) &&
+                  request.auth.uid in nextLikedBy &&
+                  nextLikes == previousLikes + 1 &&
+                  nextLikedBy.size() == previousLikedBy.size() + 1 &&
+                  nextLikedBy.hasAll(previousLikedBy)) ||
+              (request.auth.uid in previousLikedBy &&
+                  !(request.auth.uid in nextLikedBy) &&
+                  nextLikes == previousLikes - 1 &&
+                  previousLikedBy.size() == nextLikedBy.size() + 1 &&
+                  previousLikedBy.hasAll(nextLikedBy)));
+    }
+
     match /online_indicator/{uid} {
       allow read: if isSupportUser() || isOwner(uid);
       allow create, update: if isOwner(uid);
@@ -222,7 +250,9 @@ service cloud.firestore {
     match /announcement/{announcementId} {
       allow read: if true;
       allow create: if canCreateAnnouncement();
-      allow update, delete: if canManageAnnouncement(resource.data);
+      allow update: if canManageAnnouncement(resource.data) ||
+          canToggleAnnouncementLike();
+      allow delete: if canManageAnnouncement(resource.data);
     }
 
     match /comments/{commentId} {

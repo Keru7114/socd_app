@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -15,28 +17,15 @@ class AdminPostPage extends StatefulWidget {
 class _AdminPostPageState extends State<AdminPostPage> {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final Map<String, bool> _likeStateOverrides = {};
+  final Map<String, int> _likeCountOverrides = {};
+  final Map<String, Future<void>> _likeSyncQueue = {};
 
   Stream<QuerySnapshot<Map<String, dynamic>>> _adminProfileStream() {
     return _firestore
         .collection('users')
         .where('role', whereIn: const ['admin', 'main_admin'])
         .snapshots();
-  }
-
-  String _fallbackAdminAvatarUrl(
-    AsyncSnapshot<QuerySnapshot<Map<String, dynamic>>> snapshot,
-  ) {
-    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-      return '';
-    }
-
-    return _readString(snapshot.data!.docs.first.data(), [
-      'userPhoto',
-      'profile_picture',
-      'avatarUrl',
-      'userphoto',
-      'photoUrl',
-    ]);
   }
 
   Map<String, Map<String, dynamic>> _adminProfilesByLookup(
@@ -83,7 +72,6 @@ class _AdminPostPageState extends State<AdminPostPage> {
   String _resolvedAdminAvatarUrl({
     required Map<String, dynamic> announcementData,
     required Map<String, Map<String, dynamic>> adminProfilesByLookup,
-    required String fallbackAvatarUrl,
   }) {
     final profile = _resolvedAuthorProfile(
       announcementData,
@@ -105,16 +93,94 @@ class _AdminPostPageState extends State<AdminPostPage> {
       return profileAvatar;
     }
 
-    if (fallbackAvatarUrl.isNotEmpty) {
-      return fallbackAvatarUrl;
-    }
-
     return _readString(announcementData, [
       'avatarUrl',
       'userphoto',
       'userPhoto',
       'photoUrl',
     ]);
+  }
+
+  String _profileDisplayName(Map<String, dynamic> profile) {
+    final fullName = [
+      _readString(profile, ['firstName']),
+      _readString(profile, ['middleName']),
+      _readString(profile, ['lastName']),
+    ].where((value) => value.isNotEmpty).join(' ');
+
+    if (fullName.isNotEmpty) {
+      return fullName;
+    }
+
+    return _readString(profile, ['fullName', 'name', 'username']);
+  }
+
+  String _initialsFromName(String name, {String fallback = 'A'}) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return fallback;
+    }
+
+    final parts =
+        trimmed.split(RegExp(r'\s+')).where((part) => part.isNotEmpty).toList();
+
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    }
+
+    if (trimmed.length >= 2) {
+      return trimmed.substring(0, 2).toUpperCase();
+    }
+
+    return trimmed.substring(0, 1).toUpperCase();
+  }
+
+  String _resolvedAdminAuthorName({
+    required Map<String, dynamic> announcementData,
+    required Map<String, Map<String, dynamic>> adminProfilesByLookup,
+  }) {
+    final profile = _resolvedAuthorProfile(
+      announcementData,
+      adminProfilesByLookup,
+    );
+
+    if (profile != null) {
+      final profileName = _profileDisplayName(profile);
+      if (profileName.isNotEmpty) {
+        return profileName;
+      }
+    }
+
+    return _readString(announcementData, ['authorName', 'username'], 'Admin');
+  }
+
+  String _resolvedAdminInitial({
+    required Map<String, dynamic> announcementData,
+    required Map<String, Map<String, dynamic>> adminProfilesByLookup,
+  }) {
+    final profile = _resolvedAuthorProfile(
+      announcementData,
+      adminProfilesByLookup,
+    );
+
+    if (profile != null) {
+      final firstName = _readString(profile, ['firstName']);
+      final lastName = _readString(profile, ['lastName']);
+      final fullName = [
+        firstName,
+        lastName,
+      ].where((value) => value.isNotEmpty).join(' ');
+      if (fullName.isNotEmpty) {
+        return _initialsFromName(fullName);
+      }
+    }
+
+    return _initialsFromName(
+      _resolvedAdminAuthorName(
+        announcementData: announcementData,
+        adminProfilesByLookup: adminProfilesByLookup,
+      ),
+    );
   }
 
   String _readString(
@@ -163,22 +229,124 @@ class _AdminPostPageState extends State<AdminPostPage> {
   Future<void> _toggleLike({
     required String postId,
     required bool isLiked,
+    required int likes,
   }) async {
     final user = _auth.currentUser;
     if (user == null) return;
 
-    final postRef = _firestore.collection('announcement').doc(postId);
-    if (isLiked) {
-      await postRef.update({
-        'likes': FieldValue.increment(-1),
-        'likedBy': FieldValue.arrayRemove([user.uid]),
-      });
-    } else {
-      await postRef.update({
-        'likes': FieldValue.increment(1),
-        'likedBy': FieldValue.arrayUnion([user.uid]),
+    final nextIsLiked = !(_likeStateOverrides[postId] ?? isLiked);
+    final currentLikes = _likeCountOverrides[postId] ?? likes;
+    final nextLikes = math.max(0, currentLikes + (nextIsLiked ? 1 : -1));
+
+    if (mounted) {
+      setState(() {
+        _likeStateOverrides[postId] = nextIsLiked;
+        _likeCountOverrides[postId] = nextLikes;
       });
     }
+
+    final queuedSync = (_likeSyncQueue[postId] ?? Future.value())
+        .catchError((_) {})
+        .then((_) => _syncLikeState(postId: postId, userId: user.uid));
+    _likeSyncQueue[postId] = queuedSync;
+
+    try {
+      await queuedSync;
+    } catch (_) {
+      if (!mounted) return;
+      if (!identical(_likeSyncQueue[postId], queuedSync)) return;
+
+      setState(() {
+        _likeStateOverrides.remove(postId);
+        _likeCountOverrides.remove(postId);
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to update the announcement like right now.'),
+        ),
+      );
+    } finally {
+      if (identical(_likeSyncQueue[postId], queuedSync)) {
+        _likeSyncQueue.remove(postId);
+      }
+    }
+  }
+
+  Future<void> _syncLikeState({
+    required String postId,
+    required String userId,
+  }) async {
+    final desiredLikeState = _likeStateOverrides[postId];
+    if (desiredLikeState == null) return;
+
+    final postRef = _firestore.collection('announcement').doc(postId);
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(postRef);
+      final data = snapshot.data();
+      if (data == null) {
+        throw StateError('Announcement not found.');
+      }
+
+      final announcementData = Map<String, dynamic>.from(data);
+      final likedBy =
+          List<String>.from(
+            announcementData['likedBy'] ?? const <String>[],
+          ).where((entry) => entry.isNotEmpty).toList();
+      final remoteIsLiked = likedBy.contains(userId);
+      if (remoteIsLiked == desiredLikeState) {
+        return;
+      }
+
+      final remoteLikes = _readInt(announcementData, ['likes']);
+      final nextLikes = math.max(0, remoteLikes + (desiredLikeState ? 1 : -1));
+
+      transaction.update(postRef, {
+        'likes': nextLikes,
+        'likedBy':
+            desiredLikeState
+                ? FieldValue.arrayUnion([userId])
+                : FieldValue.arrayRemove([userId]),
+      });
+    });
+  }
+
+  bool _effectiveLikeState({
+    required String postId,
+    required bool serverIsLiked,
+  }) {
+    return _likeStateOverrides[postId] ?? serverIsLiked;
+  }
+
+  int _effectiveLikeCount({required String postId, required int serverLikes}) {
+    return _likeCountOverrides[postId] ?? serverLikes;
+  }
+
+  void _reconcileLikeOverride({
+    required String postId,
+    required bool serverIsLiked,
+    required int serverLikes,
+  }) {
+    final hasOverride =
+        _likeStateOverrides.containsKey(postId) ||
+        _likeCountOverrides.containsKey(postId);
+    if (!hasOverride || _likeSyncQueue.containsKey(postId)) {
+      return;
+    }
+
+    if (_likeStateOverrides[postId] != serverIsLiked ||
+        _likeCountOverrides[postId] != serverLikes) {
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      setState(() {
+        _likeStateOverrides.remove(postId);
+        _likeCountOverrides.remove(postId);
+      });
+    });
   }
 
   @override
@@ -201,9 +369,6 @@ class _AdminPostPageState extends State<AdminPostPage> {
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: _adminProfileStream(),
               builder: (context, adminSnapshot) {
-                final fallbackAvatarUrl = _fallbackAdminAvatarUrl(
-                  adminSnapshot,
-                );
                 final adminProfilesByLookup = _adminProfilesByLookup(
                   adminSnapshot,
                 );
@@ -227,7 +392,6 @@ class _AdminPostPageState extends State<AdminPostPage> {
                             onRefresh: _refreshData,
                             child: _buildAnnouncementContent(
                               snapshot,
-                              fallbackAvatarUrl: fallbackAvatarUrl,
                               adminProfilesByLookup: adminProfilesByLookup,
                             ),
                           ),
@@ -246,7 +410,6 @@ class _AdminPostPageState extends State<AdminPostPage> {
 
   Widget _buildAnnouncementContent(
     AsyncSnapshot<QuerySnapshot<Object?>> snapshot, {
-    required String fallbackAvatarUrl,
     required Map<String, Map<String, dynamic>> adminProfilesByLookup,
   }) {
     if (snapshot.connectionState == ConnectionState.waiting) {
@@ -302,30 +465,49 @@ class _AdminPostPageState extends State<AdminPostPage> {
             List<String>.from(
               data['likedBy'] ?? [],
             ).where((e) => e.isNotEmpty).toList();
-        final isLiked = likedBy.contains(_auth.currentUser?.uid);
+        final serverIsLiked = likedBy.contains(_auth.currentUser?.uid);
 
         final avatarUrl = _resolvedAdminAvatarUrl(
           announcementData: data,
           adminProfilesByLookup: adminProfilesByLookup,
-          fallbackAvatarUrl: fallbackAvatarUrl,
         );
-        final authorName = _readString(data, [
-          'authorName',
-          'username',
-        ], 'Admin');
+        final authorName = _resolvedAdminAuthorName(
+          announcementData: data,
+          adminProfilesByLookup: adminProfilesByLookup,
+        );
+        final avatarFallbackText = _resolvedAdminInitial(
+          announcementData: data,
+          adminProfilesByLookup: adminProfilesByLookup,
+        );
         final topic = _readString(data, ['topic'], 'Announcement');
         final message = _readString(data, ['message', 'text']);
-        final likes = _readInt(data, ['likes']);
+        final serverLikes = _readInt(data, ['likes']);
+        final isLiked = _effectiveLikeState(
+          postId: postId,
+          serverIsLiked: serverIsLiked,
+        );
+        final likes = _effectiveLikeCount(
+          postId: postId,
+          serverLikes: serverLikes,
+        );
+
+        _reconcileLikeOverride(
+          postId: postId,
+          serverIsLiked: serverIsLiked,
+          serverLikes: serverLikes,
+        );
 
         return _AnnouncementCard(
           avatarUrl: avatarUrl,
+          avatarFallbackText: avatarFallbackText,
           authorName: authorName,
           formattedDate: formattedDate,
           topic: topic,
           message: message,
           likes: likes,
           isLiked: isLiked,
-          onLikeTap: () => _toggleLike(postId: postId, isLiked: isLiked),
+          onLikeTap:
+              () => _toggleLike(postId: postId, isLiked: isLiked, likes: likes),
         );
       },
     );
@@ -468,6 +650,7 @@ class _AdminPostPageState extends State<AdminPostPage> {
 class _AnnouncementCard extends StatelessWidget {
   const _AnnouncementCard({
     required this.avatarUrl,
+    required this.avatarFallbackText,
     required this.authorName,
     required this.formattedDate,
     required this.topic,
@@ -478,6 +661,7 @@ class _AnnouncementCard extends StatelessWidget {
   });
 
   final String avatarUrl;
+  final String avatarFallbackText;
   final String authorName;
   final String formattedDate;
   final String topic;
@@ -511,10 +695,18 @@ class _AnnouncementCard extends StatelessWidget {
                 radius: 24,
                 backgroundColor: const Color(0xFFE7F0FF),
                 backgroundImage:
-                    avatarUrl.isNotEmpty
-                        ? NetworkImage(avatarUrl)
-                        : const AssetImage('assets/socdLogo.png')
-                            as ImageProvider,
+                    avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
+                child:
+                    avatarUrl.isEmpty
+                        ? Text(
+                          avatarFallbackText,
+                          style: GoogleFonts.dmSans(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.blue,
+                          ),
+                        )
+                        : null,
               ),
               const SizedBox(width: 12),
               Expanded(

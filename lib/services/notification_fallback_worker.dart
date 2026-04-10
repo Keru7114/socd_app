@@ -38,7 +38,7 @@ Future<void> initializeNotificationFallbackWorker() async {
 
   await Workmanager().initialize(
     notificationFallbackDispatcher,
-    isInDebugMode: kDebugMode,
+    isInDebugMode: false,
   );
 
   await Workmanager().registerPeriodicTask(
