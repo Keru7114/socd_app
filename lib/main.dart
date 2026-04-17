@@ -12,7 +12,7 @@ import 'package:socd_v1/Passenger/bottom_nav_bar.dart';
 import 'package:socd_v1/Socd_app_page/signin.dart';
 import 'package:socd_v1/Socd_app_page/splash_screen.dart';
 import 'package:socd_v1/firebase_options.dart';
-import 'package:socd_v1/shared/app_update_dialog.dart';
+import 'package:socd_v1/services/app_launch_service.dart';
 import 'package:socd_v1/services/app_notification_service.dart';
 import 'package:socd_v1/services/notification_fallback_worker.dart';
 import 'package:socd_v1/theme/app_theme.dart';
@@ -51,23 +51,6 @@ Future<void> main() async {
     }
   }
 
-  try {
-    await initializeNotificationFallbackWorker();
-  } catch (e) {
-    if (kDebugMode) {
-      debugPrint('Notification fallback worker init error: $e');
-    }
-  }
-
-  try {
-    AppNotificationService.instance.attachNavigatorKey(appNavigatorKey);
-    await AppNotificationService.instance.initialize();
-  } catch (e) {
-    if (kDebugMode) {
-      debugPrint('Local notification init error: $e');
-    }
-  }
-
   runApp(const MyApp());
 }
 
@@ -81,12 +64,9 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   late final StreamSubscription<User?> _authSub;
-  late final NavigatorObserver _startupUpdateObserver;
   int _presenceUpdateVersion = 0;
   String? _cachedRole;
-  bool _hasScheduledStartupUpdateCheck = false;
-  bool _hasCompletedStartupUpdateCheck = false;
-  bool _isShowingStartupUpdateDialog = false;
+  bool _appServicesInitialized = false;
 
   static const roleDriver = 'driver';
   static const rolePassenger = 'passenger';
@@ -94,12 +74,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    _startupUpdateObserver = _StartupUpdateNavigatorObserver(
-      onRouteReady: _handleStartupRouteReady,
-    );
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       AppNotificationService.instance.attachNavigatorKey(appNavigatorKey);
+      unawaited(_initializeAppServices());
     });
 
     _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
@@ -112,49 +90,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         );
       } else {
         _cachedRole = null;
+        unawaited(AppLaunchService.instance.clearRememberedUserRole());
       }
     });
-  }
-
-  void _handleStartupRouteReady(Route<dynamic>? route) {
-    if (_hasScheduledStartupUpdateCheck || _hasCompletedStartupUpdateCheck) {
-      return;
-    }
-
-    final routeName = route?.settings.name;
-    if (routeName == null || routeName == '/splash') {
-      return;
-    }
-
-    _hasScheduledStartupUpdateCheck = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_showStartupUpdateIfAvailable());
-    });
-  }
-
-  Future<void> _showStartupUpdateIfAvailable() async {
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    if (!mounted) return;
-
-    final context = appNavigatorKey.currentContext;
-    if (context == null || !context.mounted) {
-      _hasScheduledStartupUpdateCheck = false;
-      return;
-    }
-
-    _hasCompletedStartupUpdateCheck = true;
-    _hasScheduledStartupUpdateCheck = false;
-
-    if (_isShowingStartupUpdateDialog) {
-      return;
-    }
-
-    _isShowingStartupUpdateDialog = true;
-    try {
-      await showAppUpdateDialogIfAvailable(context);
-    } finally {
-      _isShowingStartupUpdateDialog = false;
-    }
   }
 
   @override
@@ -180,6 +118,27 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _initializeAppServices() async {
+    if (_appServicesInitialized) return;
+    _appServicesInitialized = true;
+
+    try {
+      await initializeNotificationFallbackWorker();
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Notification fallback worker init error: $e');
+      }
+    }
+
+    try {
+      await AppNotificationService.instance.initialize();
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Local notification init error: $e');
+      }
+    }
+  }
+
   Future<String> _resolveUserRole(User user) async {
     if (_cachedRole == roleDriver || _cachedRole == rolePassenger) {
       return _cachedRole!;
@@ -198,6 +157,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               ? rawRole as String
               : rolePassenger;
       _cachedRole = role;
+      unawaited(AppLaunchService.instance.rememberUserRole(user.uid, role));
       return role;
     } catch (_) {
       return _cachedRole ?? rolePassenger;
@@ -237,38 +197,18 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       navigatorKey: appNavigatorKey,
-      navigatorObservers: [_startupUpdateObserver],
       theme: AppTheme.lightTheme(context).copyWith(
         textTheme: GoogleFonts.poppinsTextTheme(
           AppTheme.lightTheme(context).textTheme,
         ),
         visualDensity: VisualDensity.adaptivePlatformDensity,
       ),
-      initialRoute: '/splash',
+      home: const AppStartupGate(),
       routes: {
-        '/': (context) => const SignInPagePassenger(),
         '/splash': (context) => const SplashScreen(),
         '/driverpage': (context) => const DriverBottomNavPage(),
         '/passengerpage': (context) => const PassengerBottomNavPage(),
       },
     );
-  }
-}
-
-class _StartupUpdateNavigatorObserver extends NavigatorObserver {
-  _StartupUpdateNavigatorObserver({required this.onRouteReady});
-
-  final void Function(Route<dynamic>? route) onRouteReady;
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    super.didPush(route, previousRoute);
-    onRouteReady(route);
-  }
-
-  @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
-    onRouteReady(newRoute);
   }
 }

@@ -158,10 +158,10 @@ class _IncidentReportFormState extends State<IncidentReportForm> {
   }
 
   List<String> _filterFranchises(String query) {
-    final search = query.trim().toLowerCase();
+    final search = query.trim();
     if (search.isEmpty) return List<String>.from(franchiseList);
     return franchiseList
-        .where((item) => item.toLowerCase().contains(search))
+        .where((item) => franchiseNumberContains(item, search))
         .toList();
   }
 

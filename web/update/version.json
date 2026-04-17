@@ -1,10 +1,10 @@
 {
-  "version": "1.0.1",
-  "buildNumber": 4,
-  "title": "Safe Trike 1.0.1",
-  "notes": "Update available!\n\n- Bug fixes and performance improvements.",
-  "apkUrl": "https://github.com/Keru7114/socd_app/releases/download/v1.0.1/safe_trike_1.0.1_4.apk",
-  "fileName": "safe_trike_1.0.1_4.apk",
+  "version": "1.0.2",
+  "buildNumber": 3,
+  "title": "Safe Trike 1.0.2",
+  "notes": "Bug fixes and smoother in-app update flow.",
+  "apkUrl": "https://github.com/Keru7114/socd_app/releases/download/v1.0.2/app-release.apk",
+  "fileName": "app-release.apk",
   "force": false,
-  "publishedAt": "2026-04-10"
+  "publishedAt": "2026-04-17"
 }

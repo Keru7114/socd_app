@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -59,6 +60,8 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
   bool _isSuccess = false;
   late AnimationController _successController;
   late AnimationController _rotationController;
+  bool _isFormattingFranchiseNumber = false;
+  String _lastFranchiseNumberValue = '';
 
   User? currentUser;
 
@@ -79,10 +82,12 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
 
     _getCurrentUser();
     _loadUserData();
+    _franchiseNumberController.addListener(_handleFranchiseNumberInput);
   }
 
   @override
   void dispose() {
+    _franchiseNumberController.removeListener(_handleFranchiseNumberInput);
     _firstNameController.dispose();
     _middleNameController.dispose();
     _lastNameController.dispose();
@@ -103,6 +108,45 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
     _successController.dispose();
     _rotationController.dispose();
     super.dispose();
+  }
+
+  void _handleFranchiseNumberInput() {
+    if (_isFormattingFranchiseNumber) return;
+
+    final formattedValue = formatFranchiseDigitsInput(
+      _franchiseNumberController.text,
+      previousValue: _lastFranchiseNumberValue,
+    );
+
+    if (formattedValue != _franchiseNumberController.text) {
+      _isFormattingFranchiseNumber = true;
+      _franchiseNumberController.value = TextEditingValue(
+        text: formattedValue,
+        selection: TextSelection.collapsed(offset: formattedValue.length),
+      );
+      _isFormattingFranchiseNumber = false;
+    }
+
+    _lastFranchiseNumberValue = _franchiseNumberController.text;
+  }
+
+  void _setFranchiseNumberInput(String value) {
+    _lastFranchiseNumberValue = value;
+    _franchiseNumberController.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+  }
+
+  void _moveFranchiseCursorToEnd() {
+    Future.microtask(() {
+      if (!mounted) return;
+
+      final offset = _franchiseNumberController.text.length;
+      _franchiseNumberController.selection = TextSelection.collapsed(
+        offset: offset,
+      );
+    });
   }
 
   Future<void> _writeDriverProfile(
@@ -253,10 +297,11 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
     });
 
     try {
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
+      final userDoc =
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .get();
 
       final data = userDoc.data();
       if (data != null) {
@@ -288,12 +333,13 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
       "https://api.cloudinary.com/v1_1/$cloudName/image/upload",
     );
 
-    final request = http.MultipartRequest('POST', url)
-      ..fields['upload_preset'] = uploadPreset
-      ..fields['folder'] = 'profile/$emailSafe'
-      ..files.add(
-        await http.MultipartFile.fromPath('file', imageFile.path),
-      );
+    final request =
+        http.MultipartRequest('POST', url)
+          ..fields['upload_preset'] = uploadPreset
+          ..fields['folder'] = 'profile/$emailSafe'
+          ..files.add(
+            await http.MultipartFile.fromPath('file', imageFile.path),
+          );
 
     try {
       final response = await request.send();
@@ -316,10 +362,11 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) return;
 
-    final userDoc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(currentUser.uid)
-        .get();
+    final userDoc =
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(currentUser.uid)
+            .get();
 
     if (userDoc.exists) {
       final data = userDoc.data()!;
@@ -342,7 +389,9 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
           _licenseNumberController.text = data['licenseNumber'] ?? '';
           _licenseExpiryController.text = data['licenseExpiry'] ?? '';
 
-          _franchiseNumberController.text = readFranchiseNumber(data);
+          _setFranchiseNumberInput(
+            franchiseDigitsForInput(readFranchiseNumber(data)),
+          );
           _franchiseExpiryController.text = readFranchiseExpiry(data);
 
           _plateNumberController.text = data['plateNumber'] ?? '';
@@ -629,14 +678,20 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
     String label, {
     IconData? icon,
     String? hintText,
+    String? prefixText,
   }) {
     return InputDecoration(
       labelText: label,
       hintText: hintText,
+      prefixText: prefixText,
       prefixIcon:
           icon == null ? null : Icon(icon, color: AppTheme.muted, size: 20),
       labelStyle: GoogleFonts.dmSans(color: AppTheme.muted),
       hintStyle: GoogleFonts.dmSans(color: AppTheme.muted),
+      prefixStyle: GoogleFonts.dmSans(
+        color: AppTheme.ink,
+        fontWeight: FontWeight.w700,
+      ),
       filled: true,
       fillColor: isEditing ? Colors.white : const Color(0xFFF8FAFC),
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
@@ -715,25 +770,36 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
     bool forceReadOnly = false,
     VoidCallback? onTap,
     String? hintText,
+    String? prefixText,
+    TextAlign textAlign = TextAlign.start,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return TextFormField(
       controller: controller,
       readOnly: forceReadOnly || !isEditing,
       keyboardType: keyboardType,
+      textAlign: textAlign,
+      inputFormatters: inputFormatters,
       onTap: onTap,
       style: GoogleFonts.dmSans(
         color: AppTheme.ink,
         fontWeight: FontWeight.w500,
       ),
-      decoration: _inputDecoration(label, icon: icon, hintText: hintText),
+      decoration: _inputDecoration(
+        label,
+        icon: icon,
+        hintText: hintText,
+        prefixText: prefixText,
+      ),
       validator: (v) => v == null || v.trim().isEmpty ? "Required" : null,
     );
   }
 
   Widget _buildProfileHero() {
-    final ImageProvider? profileImage = _imageFile != null
-        ? FileImage(_imageFile!)
-        : (cloudinaryUrl.isNotEmpty ? NetworkImage(cloudinaryUrl) : null);
+    final ImageProvider? profileImage =
+        _imageFile != null
+            ? FileImage(_imageFile!)
+            : (cloudinaryUrl.isNotEmpty ? NetworkImage(cloudinaryUrl) : null);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
@@ -751,13 +817,14 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
                 radius: 40,
                 backgroundColor: Colors.white.withOpacity(0.18),
                 backgroundImage: profileImage,
-                child: profileImage == null
-                    ? const Icon(
-                        Icons.person_rounded,
-                        size: 44,
-                        color: Colors.white,
-                      )
-                    : null,
+                child:
+                    profileImage == null
+                        ? const Icon(
+                          Icons.person_rounded,
+                          size: 44,
+                          color: Colors.white,
+                        )
+                        : null,
               ),
               Positioned(
                 right: -2,
@@ -774,10 +841,7 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
                     padding: EdgeInsets.zero,
                     iconSize: 18,
                     onPressed: _isUploading ? null : _pickImage,
-                    icon: Icon(
-                      Icons.camera_alt_rounded,
-                      color: AppTheme.blue,
-                    ),
+                    icon: Icon(Icons.camera_alt_rounded, color: AppTheme.blue),
                   ),
                 ),
               ),
@@ -901,22 +965,23 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
           ),
           child: ElevatedButton(
             onPressed: isSaving ? null : _handleButtonAction,
-            child: isSaving
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2.6,
+            child:
+                isSaving
+                    ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2.6,
+                      ),
+                    )
+                    : Text(
+                      !hasExistingData
+                          ? "Save Information"
+                          : isEditing
+                          ? "Update Information"
+                          : "Edit Profile",
                     ),
-                  )
-                : Text(
-                    !hasExistingData
-                        ? "Save Information"
-                        : isEditing
-                            ? "Update Information"
-                            : "Edit Profile",
-                  ),
           ),
         ),
       ),
@@ -993,23 +1058,28 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
                           "Gender",
                           icon: Icons.wc_rounded,
                         ),
-                        items: ["Male", "Female"]
-                            .map(
-                              (g) => DropdownMenuItem(
-                                value: g,
-                                child: Text(g, style: GoogleFonts.dmSans()),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: isEditing
-                            ? (value) {
-                                setState(() {
-                                  _selectedGender = value;
-                                });
-                              }
-                            : null,
-                        validator: (value) =>
-                            value == null || value.isEmpty ? "Required" : null,
+                        items:
+                            ["Male", "Female"]
+                                .map(
+                                  (g) => DropdownMenuItem(
+                                    value: g,
+                                    child: Text(g, style: GoogleFonts.dmSans()),
+                                  ),
+                                )
+                                .toList(),
+                        onChanged:
+                            isEditing
+                                ? (value) {
+                                  setState(() {
+                                    _selectedGender = value;
+                                  });
+                                }
+                                : null,
+                        validator:
+                            (value) =>
+                                value == null || value.isEmpty
+                                    ? "Required"
+                                    : null,
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -1086,6 +1156,14 @@ class _DriverPersonalInfoPageState extends State<DriverPersonalInfoPage>
                         _franchiseNumberController,
                         "Franchise Number",
                         icon: Icons.confirmation_number_outlined,
+                        keyboardType: TextInputType.number,
+                        hintText: franchiseNumberDigitsPlaceholder,
+                        prefixText: franchiseNumberPrefix,
+                        textAlign: TextAlign.right,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        onTap: _moveFranchiseCursorToEnd,
                       ),
                       const SizedBox(height: 12),
                       _textField(

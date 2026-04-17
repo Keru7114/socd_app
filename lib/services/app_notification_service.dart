@@ -11,6 +11,8 @@ import 'package:socd_v1/Driver/bottom_nav_bar.dart';
 import 'package:socd_v1/Driver/notification.dart';
 import 'package:socd_v1/Passenger/bottom_nav_bar.dart';
 import 'package:socd_v1/Passenger/message.dart';
+import 'package:socd_v1/services/app_update_service.dart';
+import 'package:socd_v1/shared/app_update_dialog.dart';
 import 'package:socd_v1/shared/franchise_fields.dart';
 
 class AppNotificationService {
@@ -22,11 +24,13 @@ class AppNotificationService {
   static const String announcementChannelId = 'app_announcements';
   static const String messageChannelId = 'passenger_messages';
   static const String driverAlertChannelId = 'driver_alerts';
+  static const String updateChannelId = 'app_updates';
   static const String rolePassenger = 'passenger';
   static const String roleDriver = 'driver';
   static const String notificationTypeAnnouncement = 'announcement';
   static const String notificationTypeSupportMessage = 'support_message';
   static const String notificationTypeDriverRating = 'driver_rating';
+  static const String notificationTypeAppUpdate = 'app_update';
 
   // Disable this once real backend FCM is deployed to avoid duplicate alerts.
   static const bool enableFirestoreFallbackNotifications = true;
@@ -35,6 +39,10 @@ class AppNotificationService {
   static const String _prefsRoleKey = 'notification_fallback.role';
   static const String _prefsFranchiseNumberKey =
       'notification_fallback.franchise_number';
+  static const String _prefsUpdateNotificationVersionKey =
+      'notification_update.version';
+  static const String _prefsUpdateNotificationBuildKey =
+      'notification_update.build';
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -56,6 +64,7 @@ class AppNotificationService {
   bool _notificationOpenHandlersInitialized = false;
   bool _notificationLaunchSourcesChecked = false;
   bool _isHandlingNotificationNavigation = false;
+  bool _isCheckingAppUpdateNotification = false;
   String? _fallbackListenerKey;
   String? _pendingNotificationType;
   GlobalKey<NavigatorState>? _navigatorKey;
@@ -122,6 +131,8 @@ class AppNotificationService {
       'franchise=${context.franchiseNumber.isEmpty ? '(none)' : context.franchiseNumber}, '
       'authUser=${currentUser?.uid ?? '(none)'}',
     );
+
+    await _checkForAvailableAppUpdate(trigger: trigger);
 
     if (context.userId.isEmpty) {
       return;
@@ -244,6 +255,15 @@ class AppNotificationService {
           driverAlertChannelId,
           'Driver Alerts',
           description: 'Passenger rating alerts for driver accounts.',
+          importance: Importance.max,
+        ),
+      );
+
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          updateChannelId,
+          'App Updates',
+          description: 'New Safe Trike app version alerts.',
           importance: Importance.max,
         ),
       );
@@ -546,6 +566,8 @@ class AppNotificationService {
         return notificationTypeDriverRating;
       case announcementChannelId:
         return notificationTypeAnnouncement;
+      case updateChannelId:
+        return notificationTypeAppUpdate;
       default:
         return null;
     }
@@ -566,6 +588,29 @@ class AppNotificationService {
     final type = _pendingNotificationType;
     final navigator = _navigatorKey?.currentState;
     if (type == null || type.isEmpty || navigator == null) {
+      return;
+    }
+
+    if (type == notificationTypeAppUpdate) {
+      _isHandlingNotificationNavigation = true;
+      try {
+        final handled = await _navigateToNotificationTarget(
+          navigator: navigator,
+          type: type,
+          role: rolePassenger,
+        );
+
+        _pendingNotificationType = null;
+        if (!handled) {
+          _logDebug(
+            'Dropped pending app-update notification navigation because the update dialog could not be shown.',
+          );
+        }
+      } catch (e) {
+        _logDebug('App-update notification navigation failed: $e');
+      } finally {
+        _isHandlingNotificationNavigation = false;
+      }
       return;
     }
 
@@ -660,6 +705,14 @@ class AppNotificationService {
         navigator.push(
           MaterialPageRoute(builder: (_) => const RatingsNotificationPage()),
         );
+        return true;
+      case notificationTypeAppUpdate:
+        final dialogContext = navigator.overlay?.context;
+        if (dialogContext == null || !dialogContext.mounted) {
+          return false;
+        }
+
+        await showAppUpdateDialog(dialogContext);
         return true;
       default:
         _logDebug('Unsupported notification payload received: $type');
@@ -1129,6 +1182,9 @@ class AppNotificationService {
     if (channelId == driverAlertChannelId) {
       return 'Driver Alerts';
     }
+    if (channelId == updateChannelId) {
+      return 'App Updates';
+    }
     return 'Announcements';
   }
 
@@ -1138,6 +1194,9 @@ class AppNotificationService {
     }
     if (channelId == driverAlertChannelId) {
       return 'Passenger rating alerts for driver accounts.';
+    }
+    if (channelId == updateChannelId) {
+      return 'New Safe Trike app version alerts.';
     }
     return 'Official app announcement alerts.';
   }
@@ -1150,9 +1209,100 @@ class AppNotificationService {
         return driverAlertChannelId;
       case 'announcement':
         return announcementChannelId;
+      case 'app_update':
+        return updateChannelId;
       default:
         return null;
     }
+  }
+
+  Future<void> _checkForAvailableAppUpdate({
+    required String trigger,
+  }) async {
+    if (_isCheckingAppUpdateNotification) {
+      return;
+    }
+
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+
+    _isCheckingAppUpdateNotification = true;
+    try {
+      final result = await AppUpdateService.instance.checkForUpdate();
+      if (!result.isUpdateAvailable) {
+        await _clearAppUpdateNotificationCheckpoint();
+        _logDebug('No app update available during $trigger.');
+        return;
+      }
+
+      if (await _hasShownAppUpdateNotification(result.manifest.latestVersion)) {
+        _logDebug(
+          'App update ${result.manifest.latestVersion.label} was already notified.',
+        );
+        return;
+      }
+
+      final title =
+          result.downloadedPackage != null
+              ? 'Update ready to install'
+              : 'New Safe Trike update';
+      final body =
+          result.downloadedPackage != null
+              ? 'Safe Trike ${result.manifest.latestVersion.label} is downloaded '
+                  'and ready to install.'
+              : 'Safe Trike ${result.manifest.latestVersion.label} is available. '
+                  'Tap to update.';
+
+      await _showLocalNotification(
+        id: _notificationId(
+          'app-update:${result.manifest.latestVersion.label}',
+        ),
+        title: title,
+        body: body,
+        channelId: updateChannelId,
+        payload: notificationTypeAppUpdate,
+      );
+      await _saveAppUpdateNotificationCheckpoint(result.manifest.latestVersion);
+      _logDebug(
+        'App update notification shown for ${result.manifest.latestVersion.label} '
+        'from $trigger.',
+      );
+    } on AppUpdateException catch (e) {
+      _logDebug('App update check failed during $trigger: ${e.message}');
+    } catch (e) {
+      _logDebug('Unexpected app update check failure during $trigger: $e');
+    } finally {
+      _isCheckingAppUpdateNotification = false;
+    }
+  }
+
+  Future<bool> _hasShownAppUpdateNotification(AppVersionInfo version) async {
+    final storedVersion =
+        await _preferences.getString(_prefsUpdateNotificationVersionKey) ?? '';
+    final storedBuild =
+        await _preferences.getInt(_prefsUpdateNotificationBuildKey) ?? 0;
+
+    return storedVersion == version.versionName &&
+        storedBuild == version.buildNumber;
+  }
+
+  Future<void> _saveAppUpdateNotificationCheckpoint(
+    AppVersionInfo version,
+  ) async {
+    await _preferences.setString(
+      _prefsUpdateNotificationVersionKey,
+      version.versionName,
+    );
+    await _preferences.setInt(
+      _prefsUpdateNotificationBuildKey,
+      version.buildNumber,
+    );
+  }
+
+  Future<void> _clearAppUpdateNotificationCheckpoint() async {
+    await _preferences.remove(_prefsUpdateNotificationVersionKey);
+    await _preferences.remove(_prefsUpdateNotificationBuildKey);
   }
 
   String _supportTopicForUser(String userId) {

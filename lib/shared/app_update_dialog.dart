@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:socd_v1/services/app_update_service.dart';
@@ -36,6 +38,7 @@ enum _AppUpdatePhase {
   noUpdate,
   downloading,
   readyToInstall,
+  replacementFlowStarted,
   launchedInstaller,
   error,
 }
@@ -67,11 +70,25 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
 
     final initialResult = widget.initialResult;
     if (initialResult != null) {
+      final downloadedPackage = initialResult.downloadedPackage;
       _result = initialResult;
+      _downloadedApkPath = downloadedPackage?.filePath;
+      _progress =
+          downloadedPackage == null
+              ? null
+              : AppUpdateDownloadProgress(
+                receivedBytes: downloadedPackage.bytesDownloaded,
+                totalBytes: downloadedPackage.bytesDownloaded,
+              );
       _phase =
-          initialResult.isUpdateAvailable
+          downloadedPackage != null
+              ? _AppUpdatePhase.readyToInstall
+              : initialResult.isUpdateAvailable
               ? _AppUpdatePhase.available
               : _AppUpdatePhase.noUpdate;
+      if (downloadedPackage != null) {
+        unawaited(_refreshInstallPermission());
+      }
       return;
     }
 
@@ -106,12 +123,28 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
 
     try {
       final result = await _updateService.checkForUpdate();
+      final downloadedPackage = result.downloadedPackage;
+      final needsPermission =
+          downloadedPackage == null
+              ? false
+              : !await _updateService.canRequestPackageInstalls();
       if (!mounted) return;
 
       setState(() {
         _result = result;
+        _downloadedApkPath = downloadedPackage?.filePath;
+        _progress =
+            downloadedPackage == null
+                ? null
+                : AppUpdateDownloadProgress(
+                  receivedBytes: downloadedPackage.bytesDownloaded,
+                  totalBytes: downloadedPackage.bytesDownloaded,
+                );
+        _needsInstallPermission = needsPermission;
         _phase =
-            result.isUpdateAvailable
+            downloadedPackage != null
+                ? _AppUpdatePhase.readyToInstall
+                : result.isUpdateAvailable
                 ? _AppUpdatePhase.available
                 : _AppUpdatePhase.noUpdate;
       });
@@ -164,6 +197,10 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
         _downloadedApkPath = downloadedPackage.filePath;
         _needsInstallPermission = needsPermission;
       });
+
+      if (!needsPermission) {
+        await _launchInstaller(downloadedPackage.filePath);
+      }
     } on AppUpdateException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -175,6 +212,28 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
       setState(() {
         _phase = _AppUpdatePhase.error;
         _errorMessage = 'Unable to download the update right now.';
+      });
+    }
+  }
+
+  Future<void> _launchInstaller(String filePath) async {
+    try {
+      await _updateService.installDownloadedApk(filePath);
+      if (!mounted) return;
+
+      setState(() {
+        _phase = _AppUpdatePhase.launchedInstaller;
+        _needsInstallPermission = false;
+      });
+    } on AppUpdateException catch (error) {
+      if (error.code == 'signature_mismatch') {
+        await _startReplacementInstall();
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _phase = _AppUpdatePhase.error;
+        _errorMessage = error.message;
       });
     }
   }
@@ -204,6 +263,41 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
     }
   }
 
+  Future<void> _openUninstallCurrentApp() async {
+    try {
+      await _updateService.openUninstallCurrentApp();
+    } on AppUpdateException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _phase = _AppUpdatePhase.error;
+        _errorMessage = error.message;
+      });
+    }
+  }
+
+  Future<void> _startReplacementInstall() async {
+    final result = _result;
+    if (result == null) return;
+
+    try {
+      await _updateService.enqueuePublicUpdateDownload(result.manifest);
+      if (!mounted) return;
+
+      setState(() {
+        _phase = _AppUpdatePhase.replacementFlowStarted;
+        _errorMessage = null;
+      });
+
+      await _openUninstallCurrentApp();
+    } on AppUpdateException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _phase = _AppUpdatePhase.error;
+        _errorMessage = error.message;
+      });
+    }
+  }
+
   Future<void> _installUpdate() async {
     final filePath = _downloadedApkPath;
     if (filePath == null) return;
@@ -219,21 +313,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
       return;
     }
 
-    try {
-      await _updateService.installDownloadedApk(filePath);
-      if (!mounted) return;
-
-      setState(() {
-        _phase = _AppUpdatePhase.launchedInstaller;
-        _needsInstallPermission = false;
-      });
-    } on AppUpdateException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _phase = _AppUpdatePhase.error;
-        _errorMessage = error.message;
-      });
-    }
+    await _launchInstaller(filePath);
   }
 
   int get _activeStep {
@@ -241,6 +321,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
       case _AppUpdatePhase.downloading:
         return 1;
       case _AppUpdatePhase.readyToInstall:
+      case _AppUpdatePhase.replacementFlowStarted:
       case _AppUpdatePhase.launchedInstaller:
         return 2;
       case _AppUpdatePhase.checking:
@@ -528,7 +609,8 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
           color: AppTheme.blue,
           background: const Color(0xFFE7F0FF),
           title: _result?.manifest.title ?? 'Update available',
-          body: 'A newer Safe Trike build is ready to download and install.',
+          body:
+              'Tap Update Now to download the APK and open the Android installer.',
         );
       case _AppUpdatePhase.noUpdate:
         return (
@@ -556,7 +638,20 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
               _needsInstallPermission
                   ? 'Allow installs from this source first, then come back and tap '
                       'Install update.'
-                  : 'The APK has finished downloading. You can install it now.',
+                  : 'The APK is already downloaded. Tap Install Update to open the '
+                      'Android installer again.',
+        );
+      case _AppUpdatePhase.replacementFlowStarted:
+        return (
+          icon: Icons.swap_horiz_rounded,
+          color: const Color(0xFF0F766E),
+          background: const Color(0xFFCCFBF1),
+          title: 'Replace current app',
+          body:
+              'The release APK is being saved to Downloads. Android needs you '
+              'to uninstall the current app first because it was signed with a '
+              'different certificate. After uninstalling, open the download '
+              'notification or the APK in Downloads to install the new version.',
         );
       case _AppUpdatePhase.launchedInstaller:
         return (
@@ -565,8 +660,10 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
           background: const Color(0xFFCCFBF1),
           title: 'Installer opened',
           body:
-              'Finish the update in the Android package installer. If you '
-              'cancel it, you can reopen the installer from this dialog.',
+              'Finish the update in the Android package installer. If the APK '
+              'was signed with the same key and has a newer version code, '
+              'Android will replace the old app automatically after you tap '
+              'Install.',
         );
       case _AppUpdatePhase.error:
         return (
@@ -630,7 +727,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
                 backgroundColor: AppTheme.blue,
               ),
               child: Text(
-                'Download',
+                'Update Now',
                 style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
               ),
             ),
@@ -679,6 +776,38 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
               ),
               child: Text(
                 'Install Update',
+                style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ];
+      case _AppUpdatePhase.replacementFlowStarted:
+        return [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              child: Text(
+                'Close',
+                style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: ElevatedButton(
+              onPressed: _openUninstallCurrentApp,
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+                backgroundColor: AppTheme.blue,
+              ),
+              child: Text(
+                'Open Uninstall',
                 style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
               ),
             ),

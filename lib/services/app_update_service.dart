@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socd_v1/services/app_launch_service.dart';
 
 class AppUpdateService {
   AppUpdateService._();
@@ -23,6 +25,12 @@ class AppUpdateService {
       'https://raw.githubusercontent.com/'
       '$githubRepoOwner/$githubRepoName/$githubRepoBranch/web/update/version.json';
   static const MethodChannel _channel = MethodChannel('socd_v1/app_update');
+  static const String _downloadedPathPreferenceKey =
+      'app_update.downloaded.path';
+  static const String _downloadedVersionPreferenceKey =
+      'app_update.downloaded.version';
+  static const String _downloadedBuildPreferenceKey =
+      'app_update.downloaded.build';
 
   final http.Client _client = http.Client();
 
@@ -35,29 +43,101 @@ class AppUpdateService {
 
     final installedVersion = await _getInstalledVersion();
     final manifest = await _fetchRemoteManifest();
+    final isUpdateAvailable =
+        _compareVersions(installedVersion, manifest.latestVersion) < 0;
+    final downloadedPackage =
+        isUpdateAvailable ? await getDownloadedUpdate(manifest) : null;
+
+    if (!isUpdateAvailable) {
+      await clearDownloadedUpdate(deleteFile: true);
+    }
 
     return AppUpdateCheckResult(
       currentVersion: installedVersion,
       manifest: manifest,
-      isUpdateAvailable:
-          _compareVersions(installedVersion, manifest.latestVersion) < 0,
+      isUpdateAvailable: isUpdateAvailable,
+      downloadedPackage: downloadedPackage,
     );
+  }
+
+  Future<AppDownloadedPackage?> getDownloadedUpdate(
+    AppUpdateManifest manifest,
+  ) async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return null;
+    }
+
+    final preferences = await SharedPreferences.getInstance();
+    final storedPath = preferences.getString(_downloadedPathPreferenceKey);
+    final storedVersion = preferences.getString(
+      _downloadedVersionPreferenceKey,
+    );
+    final storedBuild = preferences.getInt(_downloadedBuildPreferenceKey);
+
+    if (storedPath == null ||
+        storedVersion != manifest.latestVersion.versionName ||
+        storedBuild != manifest.latestVersion.buildNumber) {
+      return null;
+    }
+
+    final targetFile = File(storedPath);
+    if (!targetFile.existsSync()) {
+      await clearDownloadedUpdate();
+      return null;
+    }
+
+    final bytesDownloaded = await targetFile.length();
+    if (bytesDownloaded <= 0) {
+      await clearDownloadedUpdate(deleteFile: true);
+      return null;
+    }
+
+    return AppDownloadedPackage(
+      filePath: targetFile.path,
+      bytesDownloaded: bytesDownloaded,
+    );
+  }
+
+  Future<void> clearDownloadedUpdate({bool deleteFile = false}) async {
+    final preferences = await SharedPreferences.getInstance();
+    final storedPath = preferences.getString(_downloadedPathPreferenceKey);
+
+    if (deleteFile && storedPath != null) {
+      final targetFile = File(storedPath);
+      if (targetFile.existsSync()) {
+        await targetFile.delete();
+      }
+    }
+
+    await preferences.remove(_downloadedPathPreferenceKey);
+    await preferences.remove(_downloadedVersionPreferenceKey);
+    await preferences.remove(_downloadedBuildPreferenceKey);
   }
 
   Future<AppDownloadedPackage> downloadUpdate({
     required AppUpdateCheckResult update,
     required void Function(AppUpdateDownloadProgress progress) onProgress,
   }) async {
-    final directory = await getTemporaryDirectory();
-    final updateDirectory = Directory(
-      _joinPath(directory.path, 'app_update_downloads'),
-    );
-    if (!updateDirectory.existsSync()) {
-      await updateDirectory.create(recursive: true);
+    final cachedPackage = await getDownloadedUpdate(update.manifest);
+    if (cachedPackage != null) {
+      onProgress(
+        AppUpdateDownloadProgress(
+          receivedBytes: cachedPackage.bytesDownloaded,
+          totalBytes: cachedPackage.bytesDownloaded,
+        ),
+      );
+      return cachedPackage;
     }
 
-    final fileName = _safeApkFileName(update.manifest.fileName);
-    final targetFile = File(_joinPath(updateDirectory.path, fileName));
+    final updateDirectory = await _getUpdateDirectory();
+    final targetFile = await _getDownloadedPackageFile(update.manifest);
+
+    await _deleteStaleDownloadedPackages(
+      updateDirectory,
+      keepPath: targetFile.path,
+    );
+    await clearDownloadedUpdate();
+
     if (targetFile.existsSync()) {
       await targetFile.delete();
     }
@@ -149,6 +229,8 @@ class AppUpdateService {
       );
     }
 
+    await _rememberDownloadedUpdate(update.manifest, targetFile);
+
     return AppDownloadedPackage(
       filePath: targetFile.path,
       bytesDownloaded: receivedBytes,
@@ -178,10 +260,60 @@ class AppUpdateService {
     }
 
     try {
+      await AppLaunchService.instance.markSkipSplashOnce();
       await _channel.invokeMethod<void>('openInstallSettings');
     } catch (_) {
+      await AppLaunchService.instance.clearSkipSplashOnce();
       throw const AppUpdateException(
         'Unable to open the install permission settings.',
+      );
+    }
+  }
+
+  Future<void> enqueuePublicUpdateDownload(AppUpdateManifest manifest) async {
+    if (kIsWeb || !Platform.isAndroid) {
+      throw const AppUpdateException(
+        'Manual replacement downloads are only available on Android devices.',
+      );
+    }
+
+    try {
+      await _channel.invokeMethod<void>('enqueuePublicApkDownload', {
+        'url': manifest.apkUri.toString(),
+        'fileName': _storedApkFileName(manifest),
+      });
+    } on PlatformException catch (error) {
+      throw AppUpdateException(
+        error.message ?? 'Unable to save the release APK to Downloads.',
+        code: error.code,
+      );
+    } catch (_) {
+      throw const AppUpdateException(
+        'Unable to save the release APK to Downloads.',
+      );
+    }
+  }
+
+  Future<void> openUninstallCurrentApp() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      throw const AppUpdateException(
+        'App uninstall is only available on Android devices.',
+      );
+    }
+
+    try {
+      await AppLaunchService.instance.markSkipSplashOnce();
+      await _channel.invokeMethod<void>('openUninstallScreen');
+    } on PlatformException catch (error) {
+      await AppLaunchService.instance.clearSkipSplashOnce();
+      throw AppUpdateException(
+        error.message ?? 'Unable to open the Android uninstall screen.',
+        code: error.code,
+      );
+    } catch (_) {
+      await AppLaunchService.instance.clearSkipSplashOnce();
+      throw const AppUpdateException(
+        'Unable to open the Android uninstall screen.',
       );
     }
   }
@@ -198,12 +330,16 @@ class AppUpdateService {
     }
 
     try {
+      await AppLaunchService.instance.markSkipSplashOnce();
       await _channel.invokeMethod<void>('installApk', {'path': filePath});
     } on PlatformException catch (error) {
+      await AppLaunchService.instance.clearSkipSplashOnce();
       throw AppUpdateException(
         error.message ?? 'Unable to open the Android installer.',
+        code: error.code,
       );
     } catch (_) {
+      await AppLaunchService.instance.clearSkipSplashOnce();
       throw const AppUpdateException('Unable to open the Android installer.');
     }
   }
@@ -289,16 +425,7 @@ class AppUpdateService {
 
     try {
       final decoded = _decodeManifestJson(body);
-      if (decoded is! Map<String, dynamic>) {
-        throw const AppUpdateException(
-          'The update manifest must be a JSON object.',
-        );
-      }
-
-      return AppUpdateManifest.fromJson(
-        decoded,
-        metadataUri: metadataUri,
-      );
+      return AppUpdateManifest.fromJson(decoded, metadataUri: metadataUri);
     } on FormatException {
       throw const AppUpdateException('The update manifest is not valid JSON.');
     } on AppUpdateException {
@@ -394,6 +521,87 @@ class AppUpdateService {
     return fallback.toLowerCase().endsWith('.apk') ? fallback : '$fallback.apk';
   }
 
+  String _safeFileSegment(String value, {String fallback = 'update'}) {
+    final sanitized = value
+        .trim()
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]+'), '_')
+        .replaceAll(RegExp(r'_+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    return sanitized.isEmpty ? fallback : sanitized;
+  }
+
+  String _storedApkFileName(AppUpdateManifest manifest) {
+    final version = _safeFileSegment(
+      manifest.latestVersion.versionName,
+      fallback: 'version',
+    );
+    final buildSuffix =
+        manifest.latestVersion.buildNumber > 0
+            ? manifest.latestVersion.buildNumber.toString()
+            : '0';
+    final baseFileName = _safeApkFileName(manifest.fileName);
+
+    return _safeApkFileName('${version}_${buildSuffix}_$baseFileName');
+  }
+
+  Future<Directory> _getUpdateDirectory() async {
+    final directory = await getApplicationSupportDirectory();
+    final updateDirectory = Directory(
+      _joinPath(directory.path, 'app_update_downloads'),
+    );
+    if (!updateDirectory.existsSync()) {
+      await updateDirectory.create(recursive: true);
+    }
+    return updateDirectory;
+  }
+
+  Future<File> _getDownloadedPackageFile(AppUpdateManifest manifest) async {
+    final updateDirectory = await _getUpdateDirectory();
+    return File(_joinPath(updateDirectory.path, _storedApkFileName(manifest)));
+  }
+
+  Future<void> _rememberDownloadedUpdate(
+    AppUpdateManifest manifest,
+    File targetFile,
+  ) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_downloadedPathPreferenceKey, targetFile.path);
+    await preferences.setString(
+      _downloadedVersionPreferenceKey,
+      manifest.latestVersion.versionName,
+    );
+    await preferences.setInt(
+      _downloadedBuildPreferenceKey,
+      manifest.latestVersion.buildNumber,
+    );
+  }
+
+  Future<void> _deleteStaleDownloadedPackages(
+    Directory updateDirectory, {
+    String? keepPath,
+  }) async {
+    if (!updateDirectory.existsSync()) {
+      return;
+    }
+
+    await for (final entity in updateDirectory.list()) {
+      if (entity is! File) {
+        continue;
+      }
+
+      if (!entity.path.toLowerCase().endsWith('.apk')) {
+        continue;
+      }
+
+      if (keepPath != null &&
+          entity.path.toLowerCase() == keepPath.toLowerCase()) {
+        continue;
+      }
+
+      await entity.delete();
+    }
+  }
+
   String _joinPath(String base, String child) {
     final separator = Platform.pathSeparator;
     if (base.endsWith(separator)) {
@@ -441,11 +649,13 @@ class AppUpdateCheckResult {
     required this.currentVersion,
     required this.manifest,
     required this.isUpdateAvailable,
+    this.downloadedPackage,
   });
 
   final AppVersionInfo currentVersion;
   final AppUpdateManifest manifest;
   final bool isUpdateAvailable;
+  final AppDownloadedPackage? downloadedPackage;
 }
 
 class AppUpdateManifest {
@@ -608,9 +818,10 @@ class AppDownloadedPackage {
 }
 
 class AppUpdateException implements Exception {
-  const AppUpdateException(this.message);
+  const AppUpdateException(this.message, {this.code});
 
   final String message;
+  final String? code;
 
   @override
   String toString() => message;

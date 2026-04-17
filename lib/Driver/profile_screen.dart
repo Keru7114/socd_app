@@ -63,6 +63,8 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (context) {
+        final useVerticalActions = MediaQuery.sizeOf(context).width < 360;
+
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           child: Container(
@@ -115,49 +117,96 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(54),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(18),
+                if (useVerticalActions)
+                  Column(
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(54),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            side: const BorderSide(color: AppTheme.line),
                           ),
-                          side: const BorderSide(color: AppTheme.line),
-                        ),
-                        child: Text(
-                          'Cancel',
-                          style: GoogleFonts.dmSans(
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        style: ElevatedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(54),
-                          backgroundColor: const Color(0xFFDC2626),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                        ),
-                        child: Text(
-                          'Log Out',
-                          style: GoogleFonts.dmSans(
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                          child: Text(
+                            'Cancel',
+                            style: GoogleFonts.dmSans(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.muted,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          style: ElevatedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(54),
+                            backgroundColor: const Color(0xFFDC2626),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: Text(
+                            'Log Out',
+                            style: GoogleFonts.dmSans(
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(54),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            side: const BorderSide(color: AppTheme.line),
+                          ),
+                          child: Text(
+                            'Cancel',
+                            style: GoogleFonts.dmSans(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          style: ElevatedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(54),
+                            backgroundColor: const Color(0xFFDC2626),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: Text(
+                            'Log Out',
+                            style: GoogleFonts.dmSans(
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -351,6 +400,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
     Map<String, dynamic> userData,
     int ratingCount,
     double averageRating,
+    bool isCompact,
   ) {
     final userPhoto = (userData['userPhoto'] ?? '').toString().trim();
     final email = (userData['email'] ?? 'No email').toString();
@@ -362,7 +412,12 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
         (userData['plateNumber'] ?? 'No plate number').toString();
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? 18 : 22,
+        isCompact ? 18 : 22,
+        isCompact ? 18 : 22,
+        isCompact ? 20 : 24,
+      ),
       decoration: AppTheme.glassPanel(
         colors: const [Color(0xFF07112D), Color(0xFF13377C), Color(0xFF0EA5E9)],
         radius: 30,
@@ -370,110 +425,217 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CircleAvatar(
-                radius: 34,
-                backgroundColor: Colors.white.withOpacity(0.18),
-                backgroundImage:
-                    userPhoto.isNotEmpty ? NetworkImage(userPhoto) : null,
-                child:
-                    userPhoto.isEmpty
-                        ? const Icon(
-                          Icons.person_rounded,
-                          size: 44,
-                          color: Colors.white,
-                        )
-                        : null,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
+          if (isCompact)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      _fullName(userData),
-                      style: GoogleFonts.dmSans(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
+                    CircleAvatar(
+                      radius: 32,
+                      backgroundColor: Colors.white.withOpacity(0.18),
+                      backgroundImage:
+                          userPhoto.isNotEmpty ? NetworkImage(userPhoto) : null,
+                      child:
+                          userPhoto.isEmpty
+                              ? const Icon(
+                                Icons.person_rounded,
+                                size: 40,
+                                color: Colors.white,
+                              )
+                              : null,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      email,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.dmSans(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white.withOpacity(0.78),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _fullName(userData),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.dmSans(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            email,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.dmSans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white.withOpacity(0.78),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const DriverPersonalInfoPage(),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton(
+                    onPressed: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const DriverPersonalInfoPage(),
+                        ),
+                      );
+                      if (mounted) {
+                        setState(() {});
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withOpacity(0.12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
                     ),
-                  );
-                  if (mounted) {
-                    setState(() {});
-                  }
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  backgroundColor: Colors.white.withOpacity(0.12),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
+                    child: Text(
+                      'Edit Profile',
+                      style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
-                label: Text(
-                  'Edit',
-                  style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+              ],
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 34,
+                  backgroundColor: Colors.white.withOpacity(0.18),
+                  backgroundImage:
+                      userPhoto.isNotEmpty ? NetworkImage(userPhoto) : null,
+                  child:
+                      userPhoto.isEmpty
+                          ? const Icon(
+                            Icons.person_rounded,
+                            size: 44,
+                            color: Colors.white,
+                          )
+                          : null,
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _fullName(userData),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        email,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white.withOpacity(0.78),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const DriverPersonalInfoPage(),
+                      ),
+                    );
+                    if (mounted) {
+                      setState(() {});
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    backgroundColor: Colors.white.withOpacity(0.12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  child: Text(
+                    'Edit',
+                    style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
           const SizedBox(height: 18),
           Text(
             'Your driver profile keeps vehicle details, ratings, and account records in one place for quick review.',
             style: GoogleFonts.dmSans(
               color: Colors.white.withOpacity(0.84),
-              fontSize: 13.5,
+              fontSize: isCompact ? 13 : 13.5,
               height: 1.45,
             ),
           ),
           const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: _profileStatTile(
+          if (isCompact)
+            Column(
+              children: [
+                _profileStatTile(
                   label: 'Ratings',
                   value: ratingCount.toString(),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _profileStatTile(
+                const SizedBox(height: 10),
+                _profileStatTile(
                   label: 'Average',
                   value:
                       averageRating > 0
                           ? averageRating.toStringAsFixed(1)
                           : '--',
                 ),
-              ),
-            ],
-          ),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: _profileStatTile(
+                    label: 'Ratings',
+                    value: ratingCount.toString(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _profileStatTile(
+                    label: 'Average',
+                    value:
+                        averageRating > 0
+                            ? averageRating.toStringAsFixed(1)
+                            : '--',
+                  ),
+                ),
+              ],
+            ),
           const SizedBox(height: 10),
           _profileInfoPill(
             icon: Icons.confirmation_number_outlined,
@@ -720,6 +882,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
   Widget _buildContent(
     Map<String, dynamic> userData,
     List<QueryDocumentSnapshot<Map<String, dynamic>>> ratingDocs,
+    bool isCompact,
   ) {
     final franchiseNumber = readFranchiseNumber(
       userData,
@@ -765,55 +928,107 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Driver Profile',
-                            style: GoogleFonts.dmSans(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.ink,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Manage your information and review passenger feedback.',
-                            style: GoogleFonts.dmSans(
-                              fontSize: 13.5,
-                              color: AppTheme.muted,
-                            ),
-                          ),
-                        ],
+                if (isCompact)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Driver Profile',
+                        style: GoogleFonts.dmSans(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.ink,
+                        ),
                       ),
-                    ),
-                    IconButton.filled(
-                      onPressed: _isLoggingOut ? null : _handleLogout,
-                      style: IconButton.styleFrom(
-                        backgroundColor: const Color(0xFFFEE2E2),
-                        foregroundColor: const Color(0xFFDC2626),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Manage your information and review passenger feedback.',
+                        style: GoogleFonts.dmSans(
+                          fontSize: 13.5,
+                          color: AppTheme.muted,
+                        ),
                       ),
-                      icon:
-                          _isLoggingOut
-                              ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    Color(0xFFDC2626),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton.filled(
+                          onPressed: _isLoggingOut ? null : _handleLogout,
+                          style: IconButton.styleFrom(
+                            backgroundColor: const Color(0xFFFEE2E2),
+                            foregroundColor: const Color(0xFFDC2626),
+                          ),
+                          icon:
+                              _isLoggingOut
+                                  ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Color(0xFFDC2626),
+                                      ),
+                                    ),
+                                  )
+                                  : const Icon(Icons.logout_rounded),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Driver Profile',
+                              style: GoogleFonts.dmSans(
+                                fontSize: 26,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Manage your information and review passenger feedback.',
+                              style: GoogleFonts.dmSans(
+                                fontSize: 13.5,
+                                color: AppTheme.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton.filled(
+                        onPressed: _isLoggingOut ? null : _handleLogout,
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xFFFEE2E2),
+                          foregroundColor: const Color(0xFFDC2626),
+                        ),
+                        icon:
+                            _isLoggingOut
+                                ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Color(0xFFDC2626),
+                                    ),
                                   ),
-                                ),
-                              )
-                              : const Icon(Icons.logout_rounded),
-                    ),
-                  ],
-                ),
+                                )
+                                : const Icon(Icons.logout_rounded),
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 18),
-                _buildHeroCard(userData, ratingDocs.length, averageRating),
+                _buildHeroCard(
+                  userData,
+                  ratingDocs.length,
+                  averageRating,
+                  isCompact,
+                ),
                 const SizedBox(height: 12),
                 _actionCard(
                   icon: Icons.system_update_alt_rounded,
@@ -823,25 +1038,42 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                   onTap: () => showAppUpdateDialog(context),
                 ),
                 const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _metricCard(
+                if (isCompact)
+                  Column(
+                    children: [
+                      _metricCard(
                         icon: Icons.confirmation_number_outlined,
                         label: 'Franchise Number',
                         value: franchiseNumber,
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _metricCard(
+                      const SizedBox(height: 12),
+                      _metricCard(
                         icon: Icons.two_wheeler_outlined,
                         label: 'Vehicle Type',
                         value: vehicleType,
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _metricCard(
+                          icon: Icons.confirmation_number_outlined,
+                          label: 'Franchise Number',
+                          value: franchiseNumber,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _metricCard(
+                          icon: Icons.two_wheeler_outlined,
+                          label: 'Vehicle Type',
+                          value: vehicleType,
+                        ),
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 12),
                 _metricCard(
                   icon: Icons.call_outlined,
@@ -903,57 +1135,64 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
 
     return Scaffold(
       backgroundColor: AppTheme.surface,
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: _firestore.collection('users').doc(currentUser.uid).snapshots(),
-        builder: (context, userSnapshot) {
-          if (!userSnapshot.hasData) {
-            return const Center(
-              child: CircularProgressIndicator(color: AppTheme.blue),
-            );
-          }
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = constraints.maxWidth < 360;
 
-          final userData = userSnapshot.data!.data();
-
-          if (userData == null || userData['role'] != 'driver') {
-            return Center(
-              child: Text(
-                'Driver profile not found.',
-                style: GoogleFonts.dmSans(
-                  color: AppTheme.muted,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            );
-          }
-
-          final franchiseNumber = readFranchiseNumber(userData);
-
-          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
             stream:
-                franchiseNumber.isEmpty
-                    ? null
-                    : _firestore.collection('driver_ratings').snapshots(),
-            builder: (context, ratingSnapshot) {
-              final ratingDocs =
-                  List<QueryDocumentSnapshot<Map<String, dynamic>>>.from(
-                    (ratingSnapshot.data?.docs ?? const []).where((doc) {
-                      return franchiseNumberMatches(
-                        doc.data(),
-                        franchiseNumber,
-                      );
-                    }),
-                  )..sort((left, right) {
-                    final leftDateTime =
-                        _ratingDateTimeValue(left.data()) ??
-                        DateTime.fromMillisecondsSinceEpoch(0);
-                    final rightDateTime =
-                        _ratingDateTimeValue(right.data()) ??
-                        DateTime.fromMillisecondsSinceEpoch(0);
+                _firestore.collection('users').doc(currentUser.uid).snapshots(),
+            builder: (context, userSnapshot) {
+              if (!userSnapshot.hasData) {
+                return const Center(
+                  child: CircularProgressIndicator(color: AppTheme.blue),
+                );
+              }
 
-                    return rightDateTime.compareTo(leftDateTime);
-                  });
-              return _buildContent(userData, ratingDocs);
+              final userData = userSnapshot.data!.data();
+
+              if (userData == null || userData['role'] != 'driver') {
+                return Center(
+                  child: Text(
+                    'Driver profile not found.',
+                    style: GoogleFonts.dmSans(
+                      color: AppTheme.muted,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                );
+              }
+
+              final franchiseNumber = readFranchiseNumber(userData);
+
+              return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream:
+                    franchiseNumber.isEmpty
+                        ? null
+                        : _firestore.collection('driver_ratings').snapshots(),
+                builder: (context, ratingSnapshot) {
+                  final ratingDocs =
+                      List<QueryDocumentSnapshot<Map<String, dynamic>>>.from(
+                        (ratingSnapshot.data?.docs ?? const []).where((doc) {
+                          return franchiseNumberMatches(
+                            doc.data(),
+                            franchiseNumber,
+                          );
+                        }),
+                      )..sort((left, right) {
+                        final leftDateTime =
+                            _ratingDateTimeValue(left.data()) ??
+                            DateTime.fromMillisecondsSinceEpoch(0);
+                        final rightDateTime =
+                            _ratingDateTimeValue(right.data()) ??
+                            DateTime.fromMillisecondsSinceEpoch(0);
+
+                        return rightDateTime.compareTo(leftDateTime);
+                      });
+                  return _buildContent(userData, ratingDocs, isCompact);
+                },
+              );
             },
           );
         },

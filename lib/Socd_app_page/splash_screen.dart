@@ -1,10 +1,14 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:socd_v1/Driver/bottom_nav_bar.dart';
+import 'package:socd_v1/Passenger/bottom_nav_bar.dart';
+import 'package:socd_v1/Socd_app_page/signin.dart';
+import 'package:socd_v1/services/app_launch_service.dart';
+import 'package:socd_v1/theme/app_theme.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({super.key, this.animate = true});
+
+  final bool animate;
 
   @override
   _SplashScreenState createState() => _SplashScreenState();
@@ -12,14 +16,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<Offset> _slideAnimation;
-  late Animation<double> _scaleAnimation;
-
-  void _replaceWithRoot(String routeName) {
-    if (!mounted) return;
-    Navigator.pushNamedAndRemoveUntil(context, routeName, (route) => false);
-  }
+  late final AnimationController _controller;
+  late final Animation<Offset> _slideAnimation;
+  late final Animation<double> _scaleAnimation;
 
   @override
   void initState() {
@@ -27,7 +26,7 @@ class _SplashScreenState extends State<SplashScreen>
 
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(milliseconds: 900),
     );
 
     _slideAnimation = Tween<Offset>(
@@ -40,51 +39,10 @@ class _SplashScreenState extends State<SplashScreen>
       end: 1.0,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.elasticOut));
 
-    _controller.forward();
-
-    _controller.addStatusListener((status) async {
-      if (status == AnimationStatus.completed) {
-        await navigateUser();
-      }
-    });
-  }
-
-  Future<void> navigateUser() async {
-    final user = FirebaseAuth.instance.currentUser;
-
-    if (user != null) {
-      try {
-        // Get user document from 'users' collection
-        final doc =
-            await FirebaseFirestore.instance
-                .collection('users')
-                .doc(user.uid)
-                .get();
-
-        if (doc.exists && doc.data() != null) {
-          final data = doc.data()!;
-          final role = data['role'] ?? '';
-
-          if (role == 'driver') {
-            _replaceWithRoot('/driverpage');
-          } else if (role == 'passenger') {
-            _replaceWithRoot('/passengerpage');
-          } else {
-            // If role is missing or invalid, send to signin
-            _replaceWithRoot('/');
-          }
-        } else {
-          // User doc does not exist
-          _replaceWithRoot('/');
-        }
-      } catch (e) {
-        if (kDebugMode) {
-          print('Error fetching user role: $e');
-        }
-        _replaceWithRoot('/');
-      }
+    if (widget.animate) {
+      _controller.forward();
     } else {
-      _replaceWithRoot('/');
+      _controller.value = 1;
     }
   }
 
@@ -114,6 +72,100 @@ class _SplashScreenState extends State<SplashScreen>
             child: ScaleTransition(
               scale: _scaleAnimation,
               child: Image.asset('assets/sf_logo.png', width: 200, height: 200),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AppStartupGate extends StatefulWidget {
+  const AppStartupGate({super.key});
+
+  @override
+  State<AppStartupGate> createState() => _AppStartupGateState();
+}
+
+class _AppStartupGateState extends State<AppStartupGate> {
+  static const Duration _minimumSplashDuration = Duration(milliseconds: 900);
+
+  String? _resolvedRoute;
+  bool _skipSplash = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareLaunch();
+  }
+
+  Future<void> _prepareLaunch() async {
+    final stopwatch = Stopwatch()..start();
+    final skipSplash = await AppLaunchService.instance.consumeSkipSplashOnce();
+    if (skipSplash && mounted) {
+      setState(() {
+        _skipSplash = true;
+      });
+    }
+
+    final route = await AppLaunchService.instance.resolveInitialRoute();
+
+    if (!skipSplash) {
+      final remainingDuration = _minimumSplashDuration - stopwatch.elapsed;
+      if (!remainingDuration.isNegative && remainingDuration > Duration.zero) {
+        await Future.delayed(remainingDuration);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _skipSplash = skipSplash;
+      _resolvedRoute = route;
+    });
+  }
+
+  Widget _buildResolvedScreen(String routeName) {
+    switch (routeName) {
+      case '/driverpage':
+        return const DriverBottomNavPage();
+      case '/passengerpage':
+        return const PassengerBottomNavPage();
+      case '/':
+      default:
+        return const SignInPagePassenger();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedRoute = _resolvedRoute;
+    if (resolvedRoute != null) {
+      return _buildResolvedScreen(resolvedRoute);
+    }
+
+    if (_skipSplash) {
+      return const _LaunchHoldScreen();
+    }
+
+    return const SplashScreen();
+  }
+}
+
+class _LaunchHoldScreen extends StatelessWidget {
+  const _LaunchHoldScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: AppTheme.surface,
+      body: SafeArea(
+        child: Center(
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: CircularProgressIndicator(
+              strokeWidth: 3.2,
+              valueColor: AlwaysStoppedAnimation<Color>(AppTheme.blue),
             ),
           ),
         ),

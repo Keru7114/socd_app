@@ -81,12 +81,12 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen>
   }
 
   void _refreshFranchiseSuggestions(String value) {
-    final search = value.trim().toLowerCase();
+    final search = value.trim();
     filteredFranchises =
         search.isEmpty
             ? List<String>.from(franchiseList)
             : franchiseList
-                .where((item) => item.toLowerCase().contains(search))
+                .where((item) => franchiseNumberContains(item, search))
                 .toList();
   }
 
@@ -161,8 +161,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen>
 
     final matchingDocs =
         sourceDocs.where((doc) {
-          final value = readFranchiseNumber(doc.data());
-          return value.toLowerCase() == franchiseNumber.toLowerCase();
+          return franchiseNumberMatches(doc.data(), franchiseNumber);
         }).toList();
 
     if (matchingDocs.isEmpty) {
@@ -1086,7 +1085,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            'Type a franchise number like O-123 to quickly verify public franchise information.',
+            'Type a franchise number like O-0123 to quickly verify public franchise information.',
             style: GoogleFonts.dmSans(
               fontSize: 13.5,
               color: AppTheme.muted,

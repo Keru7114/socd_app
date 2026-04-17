@@ -208,17 +208,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Widget _buildHero() {
+  Widget _buildHero({required bool isCompact}) {
+    final heroName = isLoading ? 'Loading...' : _fullName();
+    final heroEmail = currentUser?.email ?? 'No email';
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? 18 : 22,
+        isCompact ? 18 : 22,
+        isCompact ? 18 : 22,
+        isCompact ? 20 : 24,
+      ),
       decoration: AppTheme.glassPanel(
         colors: const [Color(0xFF0B1538), Color(0xFF12377E), Color(0xFF0EA5E9)],
         radius: 30,
       ),
       child: Column(
         children: [
-          Row(
+          Flex(
+            direction: isCompact ? Axis.vertical : Axis.horizontal,
+            crossAxisAlignment:
+                isCompact
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
             children: [
               Container(
                 padding: const EdgeInsets.all(4),
@@ -227,7 +240,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   border: Border.all(color: Colors.white.withOpacity(0.2)),
                 ),
                 child: CircleAvatar(
-                  radius: 38,
+                  radius: isCompact ? 34 : 38,
                   backgroundColor: Colors.white.withOpacity(0.16),
                   backgroundImage:
                       cloudinaryUrl != null && cloudinaryUrl!.isNotEmpty
@@ -239,46 +252,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             _initials(),
                             style: GoogleFonts.dmSans(
                               color: Colors.white,
-                              fontSize: 24,
+                              fontSize: isCompact ? 22 : 24,
                               fontWeight: FontWeight.w700,
                             ),
                           )
                           : null,
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              SizedBox(width: isCompact ? 0 : 16, height: isCompact ? 14 : 0),
+              if (isCompact)
+                Column(
                   children: [
                     Text(
-                      '',
-                      style: GoogleFonts.dmSans(
-                        color: Colors.white.withOpacity(0.82),
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      isLoading ? 'Loading...' : _fullName(),
+                      heroName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: GoogleFonts.dmSans(
                         color: Colors.white,
-                        fontSize: 24,
+                        fontSize: 22,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      currentUser?.email ?? 'No email',
+                      heroEmail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: GoogleFonts.dmSans(
                         color: Colors.white.withOpacity(0.78),
-                        fontSize: 13.5,
+                        fontSize: 13,
                       ),
                     ),
                   ],
+                )
+              else
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        heroName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(
+                          color: Colors.white,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        heroEmail,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(
+                          color: Colors.white.withOpacity(0.78),
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 18),
@@ -371,71 +407,84 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.surface,
-      body: RefreshIndicator(
-        onRefresh: _getCurrentUser,
-        color: AppTheme.blue,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-          children: [
-            const SizedBox(height: 50),
-            _buildHero(),
-            const SizedBox(height: 18),
-            _actionTile(
-              icon: Icons.info_outline_rounded,
-              title: 'About',
-              subtitle: 'Learn more about the platform and team.',
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const AboutUsPage()),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _actionTile(
-              icon: Icons.system_update_alt_rounded,
-              title: 'App Update',
-              subtitle: 'Download the latest Safe Trike APK and install it.',
-              onTap: () => showAppUpdateDialog(context),
-            ),
-            const SizedBox(height: 12),
-            _actionTile(
-              icon: Icons.delete_outline_rounded,
-              iconColor: Colors.red,
-              title: 'Delete Account',
-              subtitle: 'Permanently remove your passenger account.',
-              onTap: isLoggingOut ? () {} : _showDeleteAccountDialog,
-            ),
-            const SizedBox(height: 12),
-            _actionTile(
-              icon: Icons.logout_rounded,
-              iconColor: Colors.orange,
-              title: isLoggingOut ? 'Logging out...' : 'Log Out',
-              subtitle: 'Securely sign out of your current session.',
-              onTap: () async {
-                final shouldLogout = await _showLogoutDialog();
-                if (shouldLogout == true) {
-                  try {
-                    setState(() => isLoggingOut = true);
-                    await _setUserOffline();
-                    await FirebaseAuth.instance.signOut();
-                    if (mounted) {
-                      Navigator.pushReplacementNamed(context, '/');
-                    }
-                  } catch (_) {
-                    if (!mounted) return;
-                    setState(() => isLoggingOut = false);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Logout failed. Try again.'),
-                      ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = constraints.maxWidth < 360;
+
+          return RefreshIndicator(
+            onRefresh: _getCurrentUser,
+            color: AppTheme.blue,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+              children: [
+                SizedBox(
+                  height:
+                      MediaQuery.paddingOf(context).top + (isCompact ? 16 : 22),
+                ),
+                _buildHero(isCompact: isCompact),
+                const SizedBox(height: 18),
+                _actionTile(
+                  icon: Icons.info_outline_rounded,
+                  title: 'About',
+                  subtitle: 'Learn more about the platform and team.',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const AboutUsPage()),
                     );
-                  }
-                }
-              },
+                  },
+                ),
+                const SizedBox(height: 12),
+                _actionTile(
+                  icon: Icons.system_update_alt_rounded,
+                  title: 'App Update',
+                  subtitle:
+                      'Download the latest Safe Trike APK and install it.',
+                  onTap: () => showAppUpdateDialog(context),
+                ),
+                const SizedBox(height: 12),
+                _actionTile(
+                  icon: Icons.delete_outline_rounded,
+                  iconColor: Colors.red,
+                  title: 'Delete Account',
+                  subtitle: 'Permanently remove your passenger account.',
+                  onTap: isLoggingOut ? () {} : _showDeleteAccountDialog,
+                ),
+                const SizedBox(height: 12),
+                _actionTile(
+                  icon: Icons.logout_rounded,
+                  iconColor: Colors.orange,
+                  title: isLoggingOut ? 'Logging out...' : 'Log Out',
+                  subtitle: 'Securely sign out of your current session.',
+                  onTap: () async {
+                    final shouldLogout = await _showLogoutDialog();
+                    if (shouldLogout == true) {
+                      try {
+                        setState(() => isLoggingOut = true);
+                        await _setUserOffline();
+                        await FirebaseAuth.instance.signOut();
+                        if (mounted) {
+                          Navigator.pushReplacementNamed(context, '/');
+                        }
+                      } catch (_) {
+                        if (!mounted) return;
+                        setState(() => isLoggingOut = false);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Logout failed. Try again.'),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

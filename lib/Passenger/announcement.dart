@@ -221,6 +221,227 @@ class _AdminPostPageState extends State<AdminPostPage> {
     return null;
   }
 
+  List<String> _readStringList(Map<String, dynamic> data, List<String> keys) {
+    final values = <String>{};
+
+    for (final key in keys) {
+      final rawValue = data[key];
+      if (rawValue is Iterable) {
+        for (final entry in rawValue) {
+          final normalized = entry.toString().trim();
+          if (normalized.isNotEmpty) {
+            values.add(normalized);
+          }
+        }
+      }
+    }
+
+    return values.toList();
+  }
+
+  String _currentUserEmail() {
+    return (_auth.currentUser?.email ?? '').trim().toLowerCase();
+  }
+
+  bool _containsString(
+    Iterable<String> values,
+    String entry, {
+    bool lowercase = false,
+  }) {
+    final normalizedEntry =
+        lowercase ? entry.trim().toLowerCase() : entry.trim();
+    if (normalizedEntry.isEmpty) {
+      return false;
+    }
+
+    for (final value in values) {
+      final normalizedValue =
+          lowercase ? value.trim().toLowerCase() : value.trim();
+      if (normalizedValue == normalizedEntry) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  bool _isAnnouncementLikedByUser({
+    required Map<String, dynamic> announcementData,
+    required String userId,
+    required String userEmail,
+  }) {
+    if (userId.isEmpty && userEmail.isEmpty) {
+      return false;
+    }
+
+    final likedUserIds = _readStringList(announcementData, ['likedByUserIds']);
+    if (_containsString(likedUserIds, userId)) {
+      return true;
+    }
+
+    final legacyLikedEntries = _readStringList(announcementData, ['likedBy']);
+    if (_containsString(legacyLikedEntries, userId) ||
+        _containsString(legacyLikedEntries, userEmail, lowercase: true)) {
+      return true;
+    }
+
+    if (userEmail.isEmpty) {
+      return false;
+    }
+
+    return _containsString(
+      _readStringList(announcementData, ['likedByEmails']),
+      userEmail,
+      lowercase: true,
+    );
+  }
+
+  Map<String, Object> _buildLikeUpdatePayload({
+    required Map<String, dynamic> announcementData,
+    required bool desiredLikeState,
+    required String userId,
+    required String userEmail,
+  }) {
+    final normalizedUserId = userId.trim();
+    final normalizedEmail = userEmail.trim().toLowerCase();
+    final likedUserIds = _readStringList(announcementData, ['likedByUserIds']);
+    final legacyLikedEntries = _readStringList(announcementData, ['likedBy']);
+    final likedEmails = _readStringList(announcementData, ['likedByEmails']);
+    final hasLegacyField = announcementData.containsKey('likedBy');
+    final hasLikedByEmailsField = announcementData.containsKey('likedByEmails');
+
+    final update = <String, Object>{
+      'likes': FieldValue.increment(desiredLikeState ? 1 : -1),
+    };
+
+    if (normalizedUserId.isNotEmpty) {
+      if (desiredLikeState || _containsString(likedUserIds, normalizedUserId)) {
+        update['likedByUserIds'] =
+            desiredLikeState
+                ? FieldValue.arrayUnion([normalizedUserId])
+                : FieldValue.arrayRemove([normalizedUserId]);
+      }
+    }
+
+    final legacyEntriesToRemove =
+        <String>{
+          if (_containsString(legacyLikedEntries, normalizedUserId))
+            normalizedUserId,
+          if (_containsString(
+            legacyLikedEntries,
+            normalizedEmail,
+            lowercase: true,
+          ))
+            normalizedEmail,
+        }.toList();
+
+    if (desiredLikeState) {
+      if (hasLegacyField) {
+        final legacyEntryToAdd =
+            normalizedUserId.isNotEmpty ? normalizedUserId : normalizedEmail;
+        if (legacyEntryToAdd.isNotEmpty) {
+          update['likedBy'] = FieldValue.arrayUnion([legacyEntryToAdd]);
+        }
+      }
+    } else if (legacyEntriesToRemove.isNotEmpty) {
+      update['likedBy'] = FieldValue.arrayRemove(legacyEntriesToRemove);
+    }
+
+    if (normalizedEmail.isNotEmpty &&
+        (desiredLikeState && hasLikedByEmailsField ||
+            _containsString(likedEmails, normalizedEmail, lowercase: true))) {
+      update['likedByEmails'] =
+          desiredLikeState
+              ? FieldValue.arrayUnion([normalizedEmail])
+              : FieldValue.arrayRemove([normalizedEmail]);
+    }
+
+    return update;
+  }
+
+  Map<String, Object> _buildLegacyLikeUpdatePayload({
+    required Map<String, dynamic> announcementData,
+    required bool desiredLikeState,
+    required String userId,
+    required String userEmail,
+  }) {
+    final legacyLikedEntries = _readStringList(announcementData, ['likedBy']);
+    final normalizedUserId = userId.trim();
+    final normalizedEmail = userEmail.trim().toLowerCase();
+    final legacyEntriesToRemove =
+        <String>{
+          if (_containsString(legacyLikedEntries, normalizedUserId))
+            normalizedUserId,
+          if (_containsString(
+            legacyLikedEntries,
+            normalizedEmail,
+            lowercase: true,
+          ))
+            normalizedEmail,
+        }.toList();
+
+    return {
+      'likes': FieldValue.increment(desiredLikeState ? 1 : -1),
+      'likedBy':
+          desiredLikeState
+              ? FieldValue.arrayUnion([
+                if (normalizedUserId.isNotEmpty)
+                  normalizedUserId
+                else if (normalizedEmail.isNotEmpty)
+                  normalizedEmail,
+              ])
+              : FieldValue.arrayRemove(legacyEntriesToRemove),
+    };
+  }
+
+  bool _shouldUseLegacyLikePayload(Map<String, dynamic> announcementData) {
+    return !announcementData.containsKey('likedByUserIds') &&
+        !announcementData.containsKey('likedByEmails');
+  }
+
+  Future<void> _applyLikeUpdate({
+    required DocumentReference<Map<String, dynamic>> postRef,
+    required String userId,
+    required bool desiredLikeState,
+    required bool useLegacyPayload,
+  }) async {
+    final snapshot = await postRef.get();
+    final data = snapshot.data();
+    if (data == null) {
+      throw StateError('Announcement not found.');
+    }
+
+    final announcementData = Map<String, dynamic>.from(data);
+    final userEmail = _currentUserEmail();
+    final remoteIsLiked = _isAnnouncementLikedByUser(
+      announcementData: announcementData,
+      userId: userId,
+      userEmail: userEmail,
+    );
+    if (remoteIsLiked == desiredLikeState) {
+      return;
+    }
+
+    final shouldUseLegacyPayload =
+        useLegacyPayload || _shouldUseLegacyLikePayload(announcementData);
+
+    await postRef.update(
+      shouldUseLegacyPayload
+          ? _buildLegacyLikeUpdatePayload(
+            announcementData: announcementData,
+            desiredLikeState: desiredLikeState,
+            userId: userId,
+            userEmail: userEmail,
+          )
+          : _buildLikeUpdatePayload(
+            announcementData: announcementData,
+            desiredLikeState: desiredLikeState,
+            userId: userId,
+            userEmail: userEmail,
+          ),
+    );
+  }
+
   Future<void> _refreshData() async {
     setState(() {});
     await Future.delayed(const Duration(milliseconds: 500));
@@ -252,7 +473,10 @@ class _AdminPostPageState extends State<AdminPostPage> {
 
     try {
       await queuedSync;
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint(
+        'Announcement like update failed for $postId: $error\n$stackTrace',
+      );
       if (!mounted) return;
       if (!identical(_likeSyncQueue[postId], queuedSync)) return;
 
@@ -261,14 +485,27 @@ class _AdminPostPageState extends State<AdminPostPage> {
         _likeCountOverrides.remove(postId);
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to update the announcement like right now.'),
-        ),
-      );
+      final errorMessage =
+          error is FirebaseException && error.code == 'permission-denied'
+              ? 'Announcement like is blocked by Firestore rules. Deploy the latest firestore.rules.'
+              : error is FirebaseException &&
+                  error.message != null &&
+                  error.message!.trim().isNotEmpty
+              ? error.message!.trim()
+              : 'Unable to update the announcement like right now.';
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(errorMessage)));
     } finally {
       if (identical(_likeSyncQueue[postId], queuedSync)) {
-        _likeSyncQueue.remove(postId);
+        if (mounted) {
+          setState(() {
+            _likeSyncQueue.remove(postId);
+          });
+        } else {
+          _likeSyncQueue.remove(postId);
+        }
       }
     }
   }
@@ -281,34 +518,25 @@ class _AdminPostPageState extends State<AdminPostPage> {
     if (desiredLikeState == null) return;
 
     final postRef = _firestore.collection('announcement').doc(postId);
-    await _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(postRef);
-      final data = snapshot.data();
-      if (data == null) {
-        throw StateError('Announcement not found.');
+    try {
+      await _applyLikeUpdate(
+        postRef: postRef,
+        userId: userId,
+        desiredLikeState: desiredLikeState,
+        useLegacyPayload: false,
+      );
+    } on FirebaseException catch (error) {
+      if (error.code != 'permission-denied') {
+        rethrow;
       }
 
-      final announcementData = Map<String, dynamic>.from(data);
-      final likedBy =
-          List<String>.from(
-            announcementData['likedBy'] ?? const <String>[],
-          ).where((entry) => entry.isNotEmpty).toList();
-      final remoteIsLiked = likedBy.contains(userId);
-      if (remoteIsLiked == desiredLikeState) {
-        return;
-      }
-
-      final remoteLikes = _readInt(announcementData, ['likes']);
-      final nextLikes = math.max(0, remoteLikes + (desiredLikeState ? 1 : -1));
-
-      transaction.update(postRef, {
-        'likes': nextLikes,
-        'likedBy':
-            desiredLikeState
-                ? FieldValue.arrayUnion([userId])
-                : FieldValue.arrayRemove([userId]),
-      });
-    });
+      await _applyLikeUpdate(
+        postRef: postRef,
+        userId: userId,
+        desiredLikeState: desiredLikeState,
+        useLegacyPayload: true,
+      );
+    }
   }
 
   bool _effectiveLikeState({
@@ -461,11 +689,11 @@ class _AdminPostPageState extends State<AdminPostPage> {
                   'MMM d, yyyy • hh:mm a',
                 ).format(timestamp.toDate());
 
-        final likedBy =
-            List<String>.from(
-              data['likedBy'] ?? [],
-            ).where((e) => e.isNotEmpty).toList();
-        final serverIsLiked = likedBy.contains(_auth.currentUser?.uid);
+        final serverIsLiked = _isAnnouncementLikedByUser(
+          announcementData: data,
+          userId: _auth.currentUser?.uid ?? '',
+          userEmail: _currentUserEmail(),
+        );
 
         final avatarUrl = _resolvedAdminAvatarUrl(
           announcementData: data,

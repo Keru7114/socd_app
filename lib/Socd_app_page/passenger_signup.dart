@@ -49,6 +49,56 @@ class _PassengerCreateAccountPageState
     return age;
   }
 
+  String _formatDate(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '$month/$day/${date.year}';
+  }
+
+  DateTime? _parseBirthdate(String value) {
+    if (!RegExp(r'^\d{2}/\d{2}/\d{4}$').hasMatch(value)) {
+      return null;
+    }
+
+    final parts = value.split('/');
+    final month = int.tryParse(parts[0]);
+    final day = int.tryParse(parts[1]);
+    final year = int.tryParse(parts[2]);
+
+    if (month == null || day == null || year == null) {
+      return null;
+    }
+
+    final parsed = DateTime(year, month, day);
+    if (parsed.year != year || parsed.month != month || parsed.day != day) {
+      return null;
+    }
+
+    return parsed;
+  }
+
+  Future<void> _pickBirthdate() async {
+    final today = DateTime.now();
+    final initialDate =
+        _parseBirthdate(birthdateController.text) ??
+        DateTime(today.year - 18, today.month, today.day);
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(1950),
+      lastDate: today,
+    );
+
+    if (picked == null || !mounted) return;
+
+    final age = _calculateAge(picked);
+    setState(() {
+      birthdateController.text = _formatDate(picked);
+      ageController.text = age.toString();
+    });
+  }
+
   InputDecoration _inputDecoration(String hint) {
     return InputDecoration(
       hintText: hint,
@@ -406,65 +456,30 @@ class _PassengerCreateAccountPageState
                                                   color: Colors.white,
                                                 ),
                                                 controller: birthdateController,
+                                                readOnly: true,
+                                                onTap: _pickBirthdate,
                                                 decoration: _inputDecoration(
                                                   "MM/DD/YYYY",
-                                                ),
-                                                keyboardType:
-                                                    TextInputType.number,
-                                                inputFormatters: [
-                                                  FilteringTextInputFormatter
-                                                      .digitsOnly,
-                                                  LengthLimitingTextInputFormatter(
-                                                    8,
+                                                ).copyWith(
+                                                  suffixIcon: const Icon(
+                                                    Icons
+                                                        .calendar_today_outlined,
+                                                    color: Colors.white70,
                                                   ),
-                                                  _DateInputFormatter(),
-                                                ],
-                                                onChanged: (value) {
-                                                  if (value.length == 10) {
-                                                    try {
-                                                      final parts = value.split(
-                                                        '/',
-                                                      );
-                                                      final month = int.parse(
-                                                        parts[0],
-                                                      );
-                                                      final day = int.parse(
-                                                        parts[1],
-                                                      );
-                                                      final year = int.parse(
-                                                        parts[2],
-                                                      );
-
-                                                      final birthDate =
-                                                          DateTime(
-                                                            year,
-                                                            month,
-                                                            day,
-                                                          );
-                                                      final age = _calculateAge(
-                                                        birthDate,
-                                                      );
-
-                                                      setState(() {
-                                                        ageController.text =
-                                                            age.toString();
-                                                      });
-                                                    } catch (e) {
-                                                      ageController.clear();
-                                                    }
-                                                  } else {
-                                                    ageController.clear();
-                                                  }
-                                                },
+                                                ),
                                                 validator: (value) {
                                                   if (value == null ||
                                                       value.isEmpty) {
-                                                    return 'Please enter your birthdate';
+                                                    return 'Please select your birthdate';
                                                   }
-                                                  if (!RegExp(
-                                                    r'^(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/\d{4}$',
-                                                  ).hasMatch(value)) {
+                                                  final birthDate =
+                                                      _parseBirthdate(value);
+                                                  if (birthDate == null) {
                                                     return 'Enter valid date MM/DD/YYYY';
+                                                  }
+                                                  if (_calculateAge(birthDate) <
+                                                      18) {
+                                                    return 'Must be 18+ years old';
                                                   }
                                                   return null;
                                                 },
@@ -593,8 +608,7 @@ class _PassengerCreateAccountPageState
                                                 style: const TextStyle(
                                                   color: Colors.white,
                                                 ),
-                                                keyboardType:
-                                                    TextInputType.number,
+                                                readOnly: true,
                                                 decoration: _inputDecoration(
                                                   "Age",
                                                 ).copyWith(
@@ -602,39 +616,6 @@ class _PassengerCreateAccountPageState
                                                     color: Colors.white60,
                                                   ),
                                                 ),
-                                                onChanged: (value) {
-                                                  // Optional: update birthdate if user changes age manually
-                                                  final age = int.tryParse(
-                                                    value,
-                                                  );
-                                                  if (age != null &&
-                                                      age >= 18) {
-                                                    final today =
-                                                        DateTime.now();
-                                                    final birthYear =
-                                                        today.year - age;
-                                                    final birthDate = DateTime(
-                                                      birthYear,
-                                                      1,
-                                                      1,
-                                                    ); // approximate January 1 as birthdate
-                                                    birthdateController.text =
-                                                        "${birthDate.month.toString().padLeft(2, '0')}/${birthDate.day.toString().padLeft(2, '0')}/${birthDate.year}";
-                                                  }
-                                                },
-                                                validator: (value) {
-                                                  if (value == null ||
-                                                      value.isEmpty) {
-                                                    return "Age is required";
-                                                  }
-                                                  final age = int.tryParse(
-                                                    value,
-                                                  );
-                                                  if (age == null || age < 18) {
-                                                    return "Must be 18+ years old";
-                                                  }
-                                                  return null;
-                                                },
                                               ),
                                             ],
                                           ),
@@ -776,127 +757,107 @@ class _PassengerCreateAccountPageState
                                       ),
                                     ),
                                     const SizedBox(height: 18),
-                                    Row(
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                "Password",
-                                                style: GoogleFonts.lora(
-                                                  color: Colors.white,
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 6),
-                                              TextFormField(
-                                                cursorColor: Colors.white,
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                ),
-                                                controller: passwordController,
-                                                obscureText: _obscurePassword,
-                                                decoration: _inputDecoration(
-                                                  "Password",
-                                                ).copyWith(
-                                                  suffixIcon: IconButton(
-                                                    icon: Icon(
-                                                      _obscurePassword
-                                                          ? Icons.visibility_off
-                                                          : Icons.visibility,
-                                                    ),
-                                                    color: Colors.white,
-                                                    onPressed: () {
-                                                      setState(() {
-                                                        _obscurePassword =
-                                                            !_obscurePassword;
-                                                      });
-                                                    },
-                                                  ),
-                                                ),
-                                                validator: (value) {
-                                                  if (value == null ||
-                                                      value.isEmpty) {
-                                                    return "Password is required";
-                                                  }
-                                                  if (value.length < 8) {
-                                                    return "Minimum 8 characters";
-                                                  }
-                                                  if (!RegExp(
-                                                    r'[A-Z]',
-                                                  ).hasMatch(value)) {
-                                                    return "At least 1 uppercase letter";
-                                                  }
-                                                  if (!RegExp(
-                                                    r'[0-9]',
-                                                  ).hasMatch(value)) {
-                                                    return "At least 1 number";
-                                                  }
-                                                  return null;
-                                                },
-                                              ),
-                                            ],
+                                        Text(
+                                          "Password",
+                                          style: GoogleFonts.lora(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
                                           ),
                                         ),
-                                        const SizedBox(width: 16),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                "Confirm password",
-                                                style: GoogleFonts.lora(
-                                                  color: Colors.white,
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
+                                        const SizedBox(height: 6),
+                                        TextFormField(
+                                          cursorColor: Colors.white,
+                                          style: TextStyle(color: Colors.white),
+                                          controller: passwordController,
+                                          obscureText: _obscurePassword,
+                                          decoration: _inputDecoration(
+                                            "Password",
+                                          ).copyWith(
+                                            suffixIcon: IconButton(
+                                              icon: Icon(
+                                                _obscurePassword
+                                                    ? Icons.visibility_off
+                                                    : Icons.visibility,
                                               ),
-                                              const SizedBox(height: 6),
-                                              TextFormField(
-                                                cursorColor: Colors.white,
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                ),
-                                                controller:
-                                                    confirmPasswordController,
-                                                obscureText:
-                                                    _obscureConfirmPassword,
-                                                decoration: _inputDecoration(
-                                                  "Confirm Password",
-                                                ).copyWith(
-                                                  suffixIcon: IconButton(
-                                                    color: Colors.white,
-                                                    icon: Icon(
-                                                      _obscureConfirmPassword
-                                                          ? Icons.visibility_off
-                                                          : Icons.visibility,
-                                                    ),
-                                                    onPressed:
-                                                        () => setState(
-                                                          () =>
-                                                              _obscureConfirmPassword =
-                                                                  !_obscureConfirmPassword,
-                                                        ),
-                                                  ),
-                                                ),
-                                                validator: (value) {
-                                                  if (value == null ||
-                                                      value.isEmpty) {
-                                                    return "Confirm your password";
-                                                  }
-                                                  if (value !=
-                                                      passwordController.text) {
-                                                    return "Passwords do not match";
-                                                  }
-                                                  return null;
-                                                },
-                                              ),
-                                            ],
+                                              color: Colors.white,
+                                              onPressed: () {
+                                                setState(() {
+                                                  _obscurePassword =
+                                                      !_obscurePassword;
+                                                });
+                                              },
+                                            ),
                                           ),
+                                          validator: (value) {
+                                            if (value == null ||
+                                                value.isEmpty) {
+                                              return "Password is required";
+                                            }
+                                            if (value.length < 8) {
+                                              return "Minimum 8 characters";
+                                            }
+                                            if (!RegExp(
+                                              r'[A-Z]',
+                                            ).hasMatch(value)) {
+                                              return "At least 1 uppercase letter";
+                                            }
+                                            if (!RegExp(
+                                              r'[0-9]',
+                                            ).hasMatch(value)) {
+                                              return "At least 1 number";
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                        const SizedBox(height: 16),
+                                        Text(
+                                          "Confirm password",
+                                          style: GoogleFonts.lora(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        TextFormField(
+                                          cursorColor: Colors.white,
+                                          style: TextStyle(color: Colors.white),
+                                          controller: confirmPasswordController,
+                                          obscureText: _obscureConfirmPassword,
+                                          decoration: _inputDecoration(
+                                            "Confirm Password",
+                                          ).copyWith(
+                                            suffixIcon: IconButton(
+                                              color: Colors.white,
+                                              icon: Icon(
+                                                _obscureConfirmPassword
+                                                    ? Icons.visibility_off
+                                                    : Icons.visibility,
+                                              ),
+                                              onPressed:
+                                                  () => setState(
+                                                    () =>
+                                                        _obscureConfirmPassword =
+                                                            !_obscureConfirmPassword,
+                                                  ),
+                                            ),
+                                          ),
+                                          validator: (value) {
+                                            if (value == null ||
+                                                value.isEmpty) {
+                                              return "Confirm your password";
+                                            }
+                                            if (value !=
+                                                passwordController.text) {
+                                              return "Passwords do not match";
+                                            }
+                                            return null;
+                                          },
                                         ),
                                       ],
                                     ),
@@ -1124,29 +1085,6 @@ class _PassengerCreateAccountPageState
           ),
         ],
       ),
-    );
-  }
-}
-
-class _DateInputFormatter extends TextInputFormatter {
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    String digits = newValue.text.replaceAll(RegExp(r'\D'), '');
-    String formatted = '';
-
-    for (int i = 0; i < digits.length; i++) {
-      if (i == 2 || i == 4) {
-        formatted += '/';
-      }
-      formatted += digits[i];
-    }
-
-    return TextEditingValue(
-      text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
     );
   }
 }

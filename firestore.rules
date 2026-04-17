@@ -11,14 +11,33 @@ service cloud.firestore {
 
     function requesterRole() {
       return isSignedIn()
-          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+          ? normalizedRole(
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role)
+          : null;
+    }
+
+    function normalizedEmail(value) {
+      return value is string && value.trim() != ''
+          ? value.trim().lower()
+          : null;
+    }
+
+    function normalizedRole(value) {
+      return value is string && value.trim() != ''
+          ? value.trim().lower()
           : null;
     }
 
     function requesterEmail() {
-      return isSignedIn()
-          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
+      let authEmail = isSignedIn()
+          ? normalizedEmail(request.auth.token.email)
           : null;
+      let profileEmail = isSignedIn()
+          ? normalizedEmail(
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email)
+          : null;
+
+      return authEmail != null ? authEmail : profileEmail;
     }
 
     function isSupportUser() {
@@ -34,10 +53,12 @@ service cloud.firestore {
     }
 
     function canSelfCreateUser(uid) {
+      let nextRole = normalizedRole(request.resource.data.role);
+
       return isOwner(uid) &&
           request.resource.data.uid == uid &&
-          request.resource.data.role in ['staff', 'passenger', 'driver'] &&
-          (request.resource.data.role != 'staff' ||
+          nextRole in ['staff', 'passenger', 'driver'] &&
+          (nextRole != 'staff' ||
               request.resource.data.approvalStatus == 'pending');
     }
 
@@ -46,6 +67,9 @@ service cloud.firestore {
         'uid',
         'authUid',
         'email',
+        'displayName',
+        'emailVerified',
+        'emailVerifiedAt',
         'role',
         'firstName',
         'middleName',
@@ -66,6 +90,11 @@ service cloud.firestore {
         'userPhoto',
         'photoCreatedAt',
         'photoUpdatedAt',
+        'dashboardNotificationReadIds',
+        'dashboardNotificationReadIdsUpdatedAt',
+        'dashboardNotificationSeenMessageIds',
+        'dashboardNotificationSeenMessageIdsUpdatedAt',
+        'dashboardNotificationBaselineAt',
         'createdAt',
         'updatedAt'
       ];
@@ -74,20 +103,40 @@ service cloud.firestore {
     function canSelfUpdateUser(uid) {
       let changedKeys = request.resource.data.diff(resource.data)
           .affectedKeys();
+      let nextRole = normalizedRole(request.resource.data.role);
+      let currentRole = normalizedRole(resource.data.role);
 
       return isOwner(uid) &&
           changedKeys.hasOnly(selfManageableUserFields()) &&
-          request.resource.data.uid == uid &&
-          (request.resource.data.authUid == null ||
+          (request.resource.data.uid == resource.data.uid ||
+              request.resource.data.uid == uid) &&
+          (request.resource.data.authUid == resource.data.authUid ||
+              request.resource.data.authUid == null ||
               request.resource.data.authUid == uid) &&
-          request.resource.data.role == resource.data.role &&
-          request.resource.data.role in ['staff', 'passenger', 'driver'];
+          nextRole == currentRole &&
+          currentRole in ['admin', 'passenger', 'driver', 'main_admin'];
+    }
+
+    function canSelfUpdateUserPhoto(uid) {
+      let changedKeys = request.resource.data.diff(resource.data)
+          .affectedKeys();
+
+      return isOwner(uid) &&
+          changedKeys.hasOnly([
+            'userPhoto',
+            'photoCreatedAt',
+            'photoUpdatedAt',
+            'updatedAt'
+          ]);
     }
 
     function canSupportManagePassengerOrDriver() {
+      let currentRole = normalizedRole(resource.data.role);
+      let nextRole = normalizedRole(request.resource.data.role);
+
       return isSupportUser() &&
-          resource.data.role in ['passenger', 'driver'] &&
-          request.resource.data.role == resource.data.role &&
+          currentRole in ['passenger', 'driver'] &&
+          nextRole == currentRole &&
           request.resource.data.approvalStatus ==
               resource.data.approvalStatus;
     }
@@ -126,8 +175,8 @@ service cloud.firestore {
       return isSignedIn() &&
           (announcementData.authorId == request.auth.uid ||
               (requesterEmail() != null &&
-                  (announcementData.authorEmail == requesterEmail() ||
-                      announcementData.email == requesterEmail())));
+                  (normalizedEmail(announcementData.authorEmail) == requesterEmail() ||
+                      normalizedEmail(announcementData.email) == requesterEmail())));
     }
 
     function canCreateAnnouncement() {
@@ -141,61 +190,198 @@ service cloud.firestore {
               isAnnouncementOwner(announcementData));
     }
 
+    function canLikeAnnouncement() {
+      return requesterRole() in ['passenger', 'driver', 'admin', 'main_admin'];
+    }
+
+    function announcementLikedByUserIds(data) {
+      return data.likedByUserIds is list
+          ? data.likedByUserIds
+          : [];
+    }
+
+    function announcementLikedByLegacy(data) {
+      return data.likedBy is list ? data.likedBy : [];
+    }
+
+    function announcementLikedByEmails(data) {
+      return data.likedByEmails is list ? data.likedByEmails : [];
+    }
+
+    function listAddedOwnEntry(previousEntries, nextEntries, entry) {
+      return !(entry in previousEntries) &&
+          entry in nextEntries &&
+          nextEntries.size() == previousEntries.size() + 1 &&
+          nextEntries.hasAll(previousEntries);
+    }
+
+    function listRemovedOwnEntry(previousEntries, nextEntries, entry) {
+      return entry in previousEntries &&
+          !(entry in nextEntries) &&
+          previousEntries.size() == nextEntries.size() + 1 &&
+          previousEntries.hasAll(nextEntries);
+    }
+
+    function listRemovedOwnEntries(previousEntries, nextEntries, firstEntry, secondEntry) {
+      return firstEntry in previousEntries &&
+          secondEntry in previousEntries &&
+          !(firstEntry in nextEntries) &&
+          !(secondEntry in nextEntries) &&
+          previousEntries.size() == nextEntries.size() + 2 &&
+          previousEntries.hasAll(nextEntries);
+    }
+
+    function isAnnouncementLikeCount(value) {
+      return value is int || value is float;
+    }
+
+    function announcementLikeFieldsChanged(changedKeys) {
+      return changedKeys.hasAny(['likedByUserIds']) ||
+          changedKeys.hasAny(['likedBy']) ||
+          changedKeys.hasAny(['likedByEmails']);
+    }
+
+    function announcementContainsRequesterLike(data, requesterEmailValue) {
+      return isSignedIn() &&
+          (request.auth.uid in announcementLikedByUserIds(data) ||
+              request.auth.uid in announcementLikedByLegacy(data) ||
+              (requesterEmailValue != null &&
+                  (requesterEmailValue in announcementLikedByLegacy(data) ||
+                      requesterEmailValue in announcementLikedByEmails(data))));
+    }
+
+    function announcementLikeAddsRequesterIds(changedKeys, requesterEmailValue) {
+      return (!changedKeys.hasAny(['likedByUserIds']) ||
+              listAddedOwnEntry(
+                  announcementLikedByUserIds(resource.data),
+                  announcementLikedByUserIds(request.resource.data),
+                  request.auth.uid)) &&
+          (!changedKeys.hasAny(['likedBy']) ||
+              listAddedOwnEntry(
+                  announcementLikedByLegacy(resource.data),
+                  announcementLikedByLegacy(request.resource.data),
+                  request.auth.uid) ||
+              (requesterEmailValue != null &&
+                  listAddedOwnEntry(
+                      announcementLikedByLegacy(resource.data),
+                      announcementLikedByLegacy(request.resource.data),
+                      requesterEmailValue)));
+    }
+
+    function announcementLikeRemovesRequesterIds(changedKeys, requesterEmailValue) {
+      return (!changedKeys.hasAny(['likedByUserIds']) ||
+              listRemovedOwnEntry(
+                  announcementLikedByUserIds(resource.data),
+                  announcementLikedByUserIds(request.resource.data),
+                  request.auth.uid)) &&
+          (!changedKeys.hasAny(['likedBy']) ||
+              listRemovedOwnEntry(
+                  announcementLikedByLegacy(resource.data),
+                  announcementLikedByLegacy(request.resource.data),
+                  request.auth.uid) ||
+              (requesterEmailValue != null &&
+                  listRemovedOwnEntry(
+                      announcementLikedByLegacy(resource.data),
+                      announcementLikedByLegacy(request.resource.data),
+                      requesterEmailValue)) ||
+              (requesterEmailValue != null &&
+                  listRemovedOwnEntries(
+                      announcementLikedByLegacy(resource.data),
+                      announcementLikedByLegacy(request.resource.data),
+                      request.auth.uid,
+                      requesterEmailValue)));
+    }
+
+    function announcementLikeAddsRequesterEmail(changedKeys, requesterEmailValue) {
+      return !changedKeys.hasAny(['likedByEmails']) ||
+          (requesterEmailValue != null &&
+              listAddedOwnEntry(
+                  announcementLikedByEmails(resource.data),
+                  announcementLikedByEmails(request.resource.data),
+                  requesterEmailValue));
+    }
+
+    function announcementLikeRemovesRequesterEmail(changedKeys, requesterEmailValue) {
+      return !changedKeys.hasAny(['likedByEmails']) ||
+          (requesterEmailValue != null &&
+              listRemovedOwnEntry(
+                  announcementLikedByEmails(resource.data),
+                  announcementLikedByEmails(request.resource.data),
+                  requesterEmailValue));
+    }
+
     function canToggleAnnouncementLike() {
       let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
-      let previousLikes = resource.data.likes is int ? resource.data.likes : 0;
+      let previousLikes =
+          isAnnouncementLikeCount(resource.data.likes) ? resource.data.likes : 0;
       let nextLikes =
-          request.resource.data.likes is int ? request.resource.data.likes : -1;
-      let previousLikedBy =
-          resource.data.likedBy is list ? resource.data.likedBy : [];
-      let nextLikedBy =
-          request.resource.data.likedBy is list
-              ? request.resource.data.likedBy
-              : [];
+          isAnnouncementLikeCount(request.resource.data.likes)
+              ? request.resource.data.likes
+              : -1;
+      let requesterEmailValue = requesterEmail();
+      let wasLiked =
+          announcementContainsRequesterLike(resource.data, requesterEmailValue);
+      let isLiked = announcementContainsRequesterLike(
+          request.resource.data, requesterEmailValue);
 
       return isSignedIn() &&
-          changedKeys.hasOnly(['likes', 'likedBy']) &&
+          canLikeAnnouncement() &&
+          changedKeys.hasOnly([
+            'likes',
+            'likedBy',
+            'likedByUserIds',
+            'likedByEmails'
+          ]) &&
+          announcementLikeFieldsChanged(changedKeys) &&
           nextLikes >= 0 &&
           (
-              (!(request.auth.uid in previousLikedBy) &&
-                  request.auth.uid in nextLikedBy &&
+              (!wasLiked &&
+                  isLiked &&
                   nextLikes == previousLikes + 1 &&
-                  nextLikedBy.size() == previousLikedBy.size() + 1 &&
-                  nextLikedBy.hasAll(previousLikedBy)) ||
-              (request.auth.uid in previousLikedBy &&
-                  !(request.auth.uid in nextLikedBy) &&
+                  announcementLikeAddsRequesterIds(
+                      changedKeys, requesterEmailValue) &&
+                  announcementLikeAddsRequesterEmail(
+                      changedKeys, requesterEmailValue)) ||
+              (wasLiked &&
+                  !isLiked &&
                   nextLikes == previousLikes - 1 &&
-                  previousLikedBy.size() == nextLikedBy.size() + 1 &&
-                  previousLikedBy.hasAll(nextLikedBy)));
+                  announcementLikeRemovesRequesterIds(
+                      changedKeys, requesterEmailValue) &&
+                  announcementLikeRemovesRequesterEmail(
+                      changedKeys, requesterEmailValue)));
     }
 
     match /online_indicator/{uid} {
       allow read: if isSupportUser() || isOwner(uid);
       allow create, update: if isOwner(uid);
-      allow delete: if false;
+      allow delete: if isSupportUser() || isOwner(uid);
     }
 
     match /users/{uid} {
       allow read: if isOwner(uid) ||
           isSupportUser() ||
           (isSignedIn() &&
-              resource.data.role in ['driver', 'admin', 'main_admin']);
+              normalizedRole(resource.data.role) in ['driver', 'admin', 'main_admin']);
       allow create: if canSelfCreateUser(uid) || isMainAdmin();
-      allow update: if canSelfUpdateUser(uid) ||
+      allow update: if canSelfUpdateUserPhoto(uid) ||
+          canSelfUpdateUser(uid) ||
           canSupportManagePassengerOrDriver() ||
           isMainAdmin();
       allow delete: if (isSupportUser() &&
-              resource.data.role in ['passenger', 'driver']) ||
+              normalizedRole(resource.data.role) in ['passenger', 'driver']) ||
           isMainAdmin();
 
       match /qr_scan_history/{historyId} {
-        allow read, write: if isOwner(uid);
+        allow read: if isOwner(uid) || isSupportUser();
+        allow create, update: if isOwner(uid);
+        allow delete: if isOwner(uid) || isSupportUser();
       }
     }
 
     match /qrcode_saved/{entryId} {
-      allow read, delete: if isSignedIn() &&
-          resource.data.passengerId == request.auth.uid;
+      allow read, delete: if isSupportUser() ||
+          (isSignedIn() &&
+              resource.data.passengerId == request.auth.uid);
 
       allow create: if isSignedIn() &&
           request.resource.data.passengerId == request.auth.uid;
@@ -219,13 +405,13 @@ service cloud.firestore {
               (request.resource.data.participants is list &&
                   request.auth.uid in request.resource.data.participants));
       allow update: if isOwnSupportChat(chatId) || canAccessChat(resource.data);
-      allow delete: if false;
+      allow delete: if isSupportUser();
 
       match /messages/{messageId} {
         allow read: if canAccessChatMessages(chatId);
         allow create: if canAccessChatMessages(chatId);
         allow update: if canAccessChatMessages(chatId);
-        allow delete: if false;
+        allow delete: if isSupportUser();
       }
     }
 
@@ -237,13 +423,13 @@ service cloud.firestore {
               (request.resource.data.participants is list &&
                   request.auth.uid in request.resource.data.participants));
       allow update: if isOwnSupportChat(chatId) || canAccessChat(resource.data);
-      allow delete: if false;
+      allow delete: if isSupportUser();
 
       match /messages/{messageId} {
         allow read: if canAccessLegacyChatMessages(chatId);
         allow create: if canAccessLegacyChatMessages(chatId);
         allow update: if canAccessLegacyChatMessages(chatId);
-        allow delete: if false;
+        allow delete: if isSupportUser();
       }
     }
 
@@ -264,7 +450,11 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create: if isSignedIn();
       allow update: if isSupportUser();
-      allow delete: if isMainAdmin();
+      allow delete: if isSupportUser();
+    }
+
+    match /notifications/{notificationId} {
+      allow read, create, update, delete: if isSupportUser();
     }
   }
 }
